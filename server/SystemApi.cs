@@ -29,6 +29,8 @@ public static class SystemApi
                 autoUpdate = cfg.AutoUpdate,
                 window = cfg.UpdateWindow,
                 studentLogins = cfg.StudentLogins,
+                installAll = cfg.InstallAll,
+                gpo = DeployShareKeeper.GpoStatus(),
                 lastCheck = Updater.LastCheck,
                 lastResult = Updater.LastResult,
                 lastOk = Updater.LastOk,
@@ -106,7 +108,7 @@ public static class SystemApi
         });
 
         // definições de atualização, alteráveis na consola
-        app.MapPost("/api/admin/settings", async (HttpContext ctx, Hub hub, ServerConfig cfg, Audit audit) =>
+        app.MapPost("/api/admin/settings", async (HttpContext ctx, Hub hub, ServerConfig cfg, Audit audit, RoomCatalog catalog) =>
         {
             var s = Admin(ctx, hub);
             if (s == null) return Results.StatusCode(403);
@@ -121,9 +123,11 @@ public static class SystemApi
                 cfg.AutoUpdate = b["autoUpdate"]?.GetValue<bool>() ?? cfg.AutoUpdate;
                 cfg.UpdateWindow = win;
                 if (b["studentLogins"] is { } sl) cfg.StudentLogins = sl.ToString().Trim();
+                if (b["installAll"] is { } ia) cfg.InstallAll = ia.GetValue<bool>();
                 cfg.Save();
             }
-            audit.Write(s.Username, "definicoes-atualizacao", $"auto={cfg.AutoUpdate} janela={cfg.UpdateWindow}");
+            catalog.WriteInstallJson(); // "instalar em todos os PCs" vai para o instalar.json dos PCs
+            audit.Write(s.Username, "definicoes-atualizacao", $"auto={cfg.AutoUpdate} janela={cfg.UpdateWindow} todos={cfg.InstallAll}");
             return Results.Ok();
         });
 
@@ -218,6 +222,10 @@ public static class SystemApi
         ")\r\n" +
         "if not exist \"%~dp0dotnet\\ndp48-x86-x64-allos-enu.exe\" (\r\n" +
         "  echo       ERRO: este PC precisa do .NET Framework 4.8 e a pasta dotnet esta vazia.\r\n" +
+        "  goto fim\r\n" +
+        ")\r\n" +
+        "ver | find \"6.1.7600\" >nul && (\r\n" +
+        "  echo       ERRO: Windows 7 SEM Service Pack 1. Instala primeiro o SP1 ^(KB976932^); sem ele o .NET 4.8 nao instala.\r\n" +
         "  goto fim\r\n" +
         ")\r\n" +
         "echo       Falta. A instalar o .NET Framework 4.8 - pode demorar 10 minutos...\r\n" +

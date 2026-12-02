@@ -269,8 +269,10 @@ public sealed partial class Hub
     public object RoomStatus(string school, string folder)
     {
         var online = SnapshotAgents();
+        var reports = DeployShareKeeper.ReportsByMac(_cfg.DeployDir);
         var rows = _catalog.AccountsOf(school, folder).Select(acc =>
         {
+            var rep = acc.Mac.Length > 0 ? reports.GetValueOrDefault(acc.Mac.ToLowerInvariant()) : null;
             var on = acc.Mac.Length > 0 ? online.FirstOrDefault(a => a.Macs.Contains(acc.Mac)) : null;
             var seen = acc.Mac.Length > 0 ? _seen.Get(acc.Mac) : null;
             return new
@@ -282,6 +284,9 @@ public sealed partial class Hub
                 user = on != null ? (on.FullUserName.Length > 0 ? on.FullUserName : on.User) : seen?.User ?? "",
                 lastSeen = on != null ? DateTimeOffset.UtcNow : seen?.LastSeen,
                 version = on?.Version ?? seen?.Version ?? "",
+                report = rep?.Result ?? "",
+                reportPc = rep?.Pc ?? "",
+                reportTime = rep?.Time,
             };
         }).ToList();
         return new

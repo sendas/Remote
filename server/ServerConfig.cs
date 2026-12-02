@@ -42,6 +42,9 @@ public sealed class ServerConfig
     /// Ex.: "a#, prova*". Nos PCs partilhados, quem não corresponde conta como professor (PC escondido).</summary>
     public string StudentLogins { get; set; } = "a#, prova*, exame*";
 
+    /// <summary>Instalar também nos PCs sem sala no AD (ficam em "Por atribuir", escondidos quando é um professor a usá-los).</summary>
+    public bool InstallAll { get; set; }
+
     /// <summary>true se o nome de início de sessão (sem domínio) é de um aluno.</summary>
     public bool IsStudentLogin(string user)
     {

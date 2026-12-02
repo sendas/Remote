@@ -19,6 +19,9 @@ public sealed class InstallConfig
     public List<string> Salas { get; set; } = new();
     public bool ShowViewIndicator { get; set; } = true;
     public bool ShowTrayIcon { get; set; } = true;
+    /// <summary>Instalar também nos PCs que não estão em nenhuma sala do AD (ficam em "Por atribuir",
+    /// como PC partilhado: escondidos enquanto for um professor/funcionário a usá-los).</summary>
+    public bool InstalarTodos { get; set; }
     /// <summary>Nome a mostrar na consola para cada pasta do AD, ex.: { "Sala 13": "Sala TIC 2" }.</summary>
     public Dictionary<string, string> NomesSalas { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
@@ -90,6 +93,7 @@ internal static class Installer
                 ativas.Contains(p, StringComparer.OrdinalIgnoreCase);
 
             string escola, pasta;
+            var porAtribuir = false;
             var found = update || manual != null || atual?.ManualRoom == true ? null : FindRoom(cfg, macs);
             if (manual != null)
             {
@@ -104,6 +108,13 @@ internal static class Installer
                 // já tem o agente: atualiza no sítio e mantém a sala que tinha
                 escola = atual.School ?? "";
                 pasta = atual.Room ?? "";
+            }
+            else if (found == null && cfg.InstalarTodos)
+            {
+                // sem sala no AD: instala na mesma, em "Por atribuir" (a escola pelo início do nome do PC)
+                escola = GuessSchool(cfg);
+                pasta = Unassigned;
+                porAtribuir = true;
             }
             else if (found == null)
             {
@@ -128,7 +139,7 @@ internal static class Installer
                 NameMode = manual?.NameMode ?? atual?.NameMode ?? "user",
                 CustomName = manual?.CustomName ?? atual?.CustomName ?? "",
                 ManualRoom = manual != null || (atual?.ManualRoom == true && found == null),
-                HideForTeachers = manual?.HideForTeachers ?? atual?.HideForTeachers ?? false,
+                HideForTeachers = manual?.HideForTeachers ?? (porAtribuir ? true : atual?.HideForTeachers ?? false),
                 ShowViewIndicator = cfg.ShowViewIndicator,
                 ShowTrayIcon = cfg.ShowTrayIcon,
             }, new JsonSerializerOptions { WriteIndented = true });
@@ -224,6 +235,18 @@ internal static class Installer
     }
 
     /// <summary>MACs das placas de rede físicas, no formato das contas do AD (12 hex minúsculos).</summary>
+    public const string Unassigned = "Por atribuir";
+
+    /// <summary>Escola pelo início do nome do PC (EBVG-..., ESEQ_..., EBPN...), entre as escolas conhecidas.</summary>
+    private static string GuessSchool(InstallConfig cfg)
+    {
+        var known = cfg.Salas.Select(x => x.IndexOf('/') > 0 ? x.Substring(0, x.IndexOf('/')) : "")
+            .Concat(new[] { "EBVG", "ESEQ", "EBPN" })
+            .Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase);
+        var name = Environment.MachineName;
+        return known.FirstOrDefault(k => name.StartsWith(k, StringComparison.OrdinalIgnoreCase)) ?? "";
+    }
+
     public static List<string> LocalMacs() =>
         NetworkInterface.GetAllNetworkInterfaces()
             .Where(n => n.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211
@@ -312,7 +335,9 @@ internal static class Installer
                 {
                     var f = Path.Combine(dir, Environment.MachineName + ".log");
                     if (File.Exists(f) && new FileInfo(f).Length > 32 * 1024) File.Delete(f);
-                    File.AppendAllText(f, line);
+                    string macs;
+                    try { macs = string.Join(" ", LocalMacs()); } catch { macs = ""; }
+                    File.AppendAllText(f, line.TrimEnd() + (macs.Length > 0 ? "  [MAC " + macs + "]" : "") + Environment.NewLine);
                 }
             }
         }

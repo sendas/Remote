@@ -159,6 +159,7 @@ public sealed class RoomCatalog
             n["Salas"] = new JsonArray(active.Count > 0 ? active.Select(a => (JsonNode)JsonValue.Create(a)!).ToArray() : new JsonNode[] { JsonValue.Create("(nenhuma)")! });
             n["PastaSalas"] = _cfg.AdBase;
             n["SoAbaixoDe"] = "";
+            lock (_cfg) n["InstalarTodos"] = _cfg.InstallAll;
             n.Remove("NomesSalas");
             File.WriteAllText(path, n.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         }

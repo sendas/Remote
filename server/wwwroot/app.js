@@ -998,7 +998,9 @@
       <td>${esc(x.name)}<br><span class="muted small">${esc(x.mac || "sem MAC")}</span></td>
       <td>${esc(x.pc || "—")}</td><td>${esc(x.user || "—")}</td>
       <td class="small">${x.lastSeen ? new Date(x.lastSeen).toLocaleString("pt-PT") : "—"}</td>
-      <td class="small">${esc(x.version || "")}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">Sem contas nesta pasta.</td></tr>`;
+      <td class="small">${esc(x.version || "")}</td></tr>` + (x.state === "online" ? "" : `<tr class="rs-why"><td></td><td colspan="5" class="small">${
+        x.report ? `📝 ${esc(x.reportPc)} disse (${new Date(x.reportTime).toLocaleString("pt-PT")}): <strong>${esc(x.report)}</strong>`
+                 : `📝 <span class="muted">Este PC nunca correu o instalador: estava desligado, só foi suspenso/hibernado, a GPO não chega a ele, ou o MAC desta conta já não é de nenhum PC.</span>`}</td></tr>`)).join("") || `<tr><td colspan="6" class="muted">Sem contas nesta pasta.</td></tr>`;
     $("#roomStatusDialog").showModal();
   }
   $("#rsClose").addEventListener("click", () => $("#roomStatusDialog").close());
@@ -1029,6 +1031,11 @@
         <label class="inline" title="PCs partilhados só aparecem quando a sessão é de um aluno. # = números, * = qualquer coisa">Contas de alunos <input id="setStud" value="${esc(s.studentLogins || "")}" size="22" placeholder="a#, prova*"></label>
         <button id="setSave">Guardar</button>
       </div>`;
+    const g = s.gpo || {};
+    $("#sysGpo").innerHTML = !g.found
+      ? `<p class="warn small">Não encontro a GPO "Sala de Aula - Agente"${g.error ? " (" + esc(g.error) + ")" : ""}.</p>`
+      : `<p class="small">GPO: script de arranque ${g.startupScript ? "✅" : "❌"} · instalar sem reiniciar (a cada ~90 min) ${g.immediateTask ? "✅" : "❌ — no servidor, na pasta do agente: <code>.\\instalar-sem-reiniciar.ps1</code>"}</p>`;
+    $("#setAll").checked = !!s.installAll;
     const t = s.installTask;
     $("#sysInstall").innerHTML = !t.exists
       ? `<p class="warn">Falta criar a tarefa de instalação no servidor (uma vez): na pasta do agente, <code>.\\criar-tarefa-instalar.ps1</code>.</p>`
@@ -1077,6 +1084,13 @@
     renderReport(state.lastReport);
   });
   $("#sysRefresh").addEventListener("click", loadSystem);
+  $("#setAll").addEventListener("change", async (e) => {
+    if (e.target.checked && !confirm("Instalar em TODOS os PCs do domínio, mesmo os que não estão numa sala?\n\nOs que não têm sala ficam em \"Por atribuir\" e só aparecem quando é um aluno a usá-los (com um professor ou funcionário ficam escondidos). Depois mudas cada um para a sala certa com ✏️ Editar PC.")) { e.target.checked = false; return; }
+    try {
+      await api("/api/admin/settings", { method: "POST", body: { autoUpdate: $("#setAuto").checked, window: $("#setWin").value.trim(), installAll: e.target.checked } });
+      toast(e.target.checked ? "✅ Os PCs sem sala passam a instalar (Por atribuir)" : "Só os PCs das salas ativas instalam");
+    } catch (err) { toast(err.message); e.target.checked = !e.target.checked; }
+  });
   $("#sysPen").addEventListener("click", () => {
     toast("⏳ A preparar o pacote (cerca de 150 MB)…");
     download("/api/admin/pen-package", "SalaViva-pen.zip");

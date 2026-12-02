@@ -110,6 +110,74 @@ public sealed class DeployShareKeeper : BackgroundService
         Status = "OK";
     }
 
+    public sealed record PcReport(string Pc, DateTime Time, string Result);
+    private static (DateTime At, Dictionary<string, PcReport> Map) _reportCache = (DateTime.MinValue, new());
+
+    /// <summary>Último relatório de cada PC, indexado pelos MACs que o PC escreveu (12 hex, minúsculas).</summary>
+    public static Dictionary<string, PcReport> ReportsByMac(string deployDir)
+    {
+        if (DateTime.UtcNow - _reportCache.At < TimeSpan.FromSeconds(60)) return _reportCache.Map;
+        var map = new Dictionary<string, PcReport>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var dir = new DirectoryInfo(Path.Combine(deployDir, "relatorios"));
+            if (dir.Exists)
+                foreach (var f in dir.GetFiles("*.log").OrderBy(f => f.LastWriteTime))
+                {
+                    string[] lines;
+                    try { lines = File.ReadAllLines(f.FullName); } catch { continue; }
+                    var msg = LastMessage(lines);
+                    var rep = new PcReport(Path.GetFileNameWithoutExtension(f.Name), f.LastWriteTime, msg);
+                    foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
+                                 string.Join(" ", lines), @"\b(?:[0-9A-Fa-f]{2}[-:]){5}[0-9A-Fa-f]{2}\b|\b[0-9a-f]{12}\b"))
+                        map[m.Value.Replace("-", "").Replace(":", "").ToLowerInvariant()] = rep;
+                }
+        }
+        catch { }
+        _reportCache = (DateTime.UtcNow, map);
+        return map;
+    }
+
+    /// <summary>Última mensagem útil de um relatório (sem data/hora nem a lista de MACs).</summary>
+    public static string LastMessage(string[] lines)
+    {
+        for (var i = lines.Length - 1; i >= 0; i--)
+        {
+            var l = lines[i].Trim();
+            var cut = l.IndexOf("  [MAC ", StringComparison.Ordinal);
+            if (cut >= 0) l = l[..cut];
+            var msg = l.Length > 20 ? l[20..].Trim() : l;
+            if (msg.Length > 0 && !msg.StartsWith("[MAC", StringComparison.Ordinal)) return msg;
+        }
+        return "";
+    }
+
+    /// <summary>A GPO "Sala de Aula - Agente" existe? Tem o script de arranque e a tarefa imediata (instalar sem reiniciar)?</summary>
+    public static object GpoStatus(string name = "Sala de Aula - Agente")
+    {
+        try
+        {
+            if (!OperatingSystem.IsWindows()) return new { found = false };
+            using var root = new System.DirectoryServices.DirectoryEntry("LDAP://RootDSE");
+            var dn = root.Properties["defaultNamingContext"].Value?.ToString();
+            using var pol = new System.DirectoryServices.DirectoryEntry($"LDAP://CN=Policies,CN=System,{dn}");
+            using var srch = new System.DirectoryServices.DirectorySearcher(pol, $"(&(objectClass=groupPolicyContainer)(displayName={name}))");
+            var r = srch.FindOne();
+            if (r == null) return new { found = false };
+            var path = r.Properties["gpcfilesyspath"].Count > 0 ? r.Properties["gpcfilesyspath"][0]?.ToString() ?? "" : "";
+            var ext = r.Properties["gpcmachineextensionnames"].Count > 0 ? r.Properties["gpcmachineextensionnames"][0]?.ToString() ?? "" : "";
+            bool Has(string rel) { try { return File.Exists(Path.Combine(path, rel)); } catch { return false; } }
+            return new
+            {
+                found = true,
+                startupScript = Has(@"Machine\Scripts\scripts.ini"),
+                immediateTask = Has(@"Machine\Preferences\ScheduledTasks\ScheduledTasks.xml") &&
+                                ext.Contains("AADCED64-746C-4633-A97C-D61349046527", StringComparison.OrdinalIgnoreCase),
+            };
+        }
+        catch (Exception ex) { return new { found = false, error = ex.Message }; }
+    }
+
     private static string? DomainComputersSid()
     {
         try
@@ -148,6 +216,7 @@ public sealed class DeployShareKeeper : BackgroundService
             "if %NETD% LSS 394802 call :instalanet",
             "if %NETD% LSS 394802 (",
             "  echo %date% %time:~0,8% Falta o .NET Framework 4.6.2 ou mais recente neste PC ^(versao %NETV%^)>>\"%REL%\" 2>nul",
+            "  for /f \"tokens=1 delims=,\" %%m in ('getmac /fo csv /nh 2^>nul') do echo %date% %time:~0,8% [MAC %%~m]>>\"%REL%\" 2>nul",
             "  exit /b 0",
             ")",
             "\"%~dp0leve\\ClassroomAgent.exe\" --instalar",
@@ -161,6 +230,10 @@ public sealed class DeployShareKeeper : BackgroundService
             "goto :eof",
             "",
             ":instalanet",
+            "ver | find \"6.1.7600\" >nul && (",
+            "  echo %date% %time:~0,8% Windows 7 SEM Service Pack 1: o .NET 4.8 nao instala. Instalar primeiro o SP1 ^(KB976932^).>>\"%REL%\" 2>nul",
+            "  goto :eof",
+            ")",
             $"if not exist \"%~dp0dotnet\\{DotNetFile}\" goto :eof",
             "rem no maximo uma tentativa por hora",
             "set MARCA=%windir%\\Temp\\salaviva-dotnet.txt",

@@ -384,8 +384,8 @@ Não</textarea></label>
     <h2>🖥 <span id="rsTitle"></span></h2>
     <p class="muted" id="rsSummary"></p>
     <table class="table"><thead><tr><th>Estado</th><th>Conta no AD</th><th>PC</th><th>Último utilizador</th><th>Visto</th><th>Versão</th></tr></thead><tbody id="rsBody"></tbody></table>
-    <p class="muted small">"Nunca apareceu" = o PC dessa conta ainda não instalou o agente: está desligado, não reiniciou desde que a sala foi ativada,
-      não tem o .NET Framework (Windows 7) ou o MAC da conta já não corresponde ao PC. Usa "Instalar agora" em ⚙️ Sistema e instalação.</p>
+    <p class="muted small">Por baixo de cada PC que não está ligado aparece o que ele disse da última vez que correu o instalador (📝).
+      Os PCs mal atribuídos corrigem-se na consola: botão direito no PC → ✏️ Editar PC.</p>
     <div class="actions"><button id="rsClose" class="primary">Fechar</button></div>
   </div>
 </dialog>
@@ -403,6 +403,8 @@ Não</textarea></label>
       <p class="muted small">Os PCs das salas com <strong>Instalar</strong> ativo (em 🏫 Escolas e salas) instalam o agente sozinhos ao reiniciar.
         <strong>Instalar agora</strong> faz o mesmo já, em todos os PCs do domínio que estejam ligados (cada PC só instala se o seu MAC estiver numa sala ativa).
         Demora — com centenas de PCs, 30 a 60 minutos.</p>
+      <label class="check"><input type="checkbox" id="setAll"> Instalar em <strong>todos</strong> os PCs, mesmo sem sala no AD (ficam em "Por atribuir"; com professores/funcionários ficam escondidos)</label>
+      <div id="sysGpo"></div>
       <div id="sysInstall"></div>
       <div class="actions left"><button id="sysInstallNow" class="primary">▶ Instalar agora nos PCs ligados</button><button id="sysRefresh">↻ Atualizar</button><button id="sysPen" title="ZIP com o agente, o .NET e a chave: descompacta para uma pen e, em cada PC, duplo clique em Instalar-SalaViva.cmd">💾 Pacote para pen USB</button></div>
       <div id="sysReport"></div>
