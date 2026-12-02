@@ -135,6 +135,7 @@ internal sealed class AgentApp : ApplicationContext
                 case "chat": ReceiveChat(n); break;
                 case "notice": ShowNotice(n); break;
                 case "noticeOff": ClearNotices(); break;
+                case "configure": Configure(n); break;
                 case "minimize": MinimizeAll(); break;
                 case "internet": SetInternet(n["on"]?.GetValue<bool>() ?? true); break;
                 case "closeAll": Classroom.CloseAll(_session); break;
@@ -351,6 +352,23 @@ internal sealed class AgentApp : ApplicationContext
             Process.Start(new ProcessStartInfo(path, "--atualizar") { UseShellExecute = false, CreateNoWindow = true });
         }
         catch (Exception ex) { Log.Write("Atualização: " + ex.Message); }
+    }
+
+    /// <summary>O administrador editou este PC na consola: guarda a sala/nome e volta a ligar.</summary>
+    private void Configure(JsonNode n)
+    {
+        if (!Program.RunningAsSystem) return;
+        var room = n["room"]?.GetValue<string>() ?? "";
+        if (room.Trim().Length == 0) return;
+        _cfg.School = (n["school"]?.GetValue<string>() ?? "").Trim();
+        _cfg.Room = room.Trim();
+        _cfg.NameMode = n["nameMode"]?.GetValue<string>() is { Length: > 0 } m ? m : "user";
+        _cfg.CustomName = n["customName"]?.GetValue<string>() ?? "";
+        _cfg.HideForTeachers = n["hideForTeachers"]?.GetValue<bool>() ?? false;
+        _cfg.ManualRoom = true; // a GPO não volta a mudar a sala deste PC
+        try { _cfg.Save(); Log.Write($"Configuração alterada na consola: sala '{_cfg.School}/{_cfg.Room}', nome '{_cfg.NameMode}'"); }
+        catch (Exception ex) { Log.Write("Configuração: " + ex.Message); }
+        _client.Reconnect();
     }
 
     private void SetInternet(bool on)

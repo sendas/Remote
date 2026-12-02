@@ -393,6 +393,7 @@
     if (!ids.size) return;
     switch (action) {
       case "view": return openViewer([...ids][0]);
+      case "edit": return openEdit(ids);
       case "lock": return openLock(ids);
       case "unlock": cmd("unlock", ids); return toast(`🔓 Desbloqueados: ${ids.size}`);
       case "message": return openMessage(ids);
@@ -479,6 +480,32 @@
       cmd("message", ids, { title: f.get("title"), text, allowReply: f.get("allowReply") === "on" });
       logGroup(new Set(ids), text);
     });
+  }
+
+  function openEdit(ids) {
+    const first = state.agents.get([...ids][0])?.info || {};
+    const fillRooms = () => {
+      const sc = $("#editSchool").value;
+      $("#editRooms").innerHTML = allRooms().filter((r) => (r.school || "") === sc)
+        .map((r) => `<option value="${esc(r.name)}">`).join("");
+    };
+    $("#editSchool").innerHTML = state.catalog.schools.map((s) => `<option value="${esc(s.id)}">${esc(s.name || s.id)}</option>`).join("");
+    $("#editSchool").onchange = fillRooms;
+    $("#editNameMode").onchange = () => { $("#editCustomWrap").hidden = $("#editNameMode").value !== "custom"; };
+    openDialog("#editDialog", ids, (f) => {
+      cmd("configure", ids, {
+        school: f.get("school"), room: String(f.get("room") || "").trim(),
+        nameMode: f.get("nameMode"), customName: String(f.get("customName") || "").trim(),
+        hideForTeachers: f.get("hideForTeachers") === "on",
+      });
+      toast(`✏️ Guardado. O PC volta a ligar-se em segundos.`);
+    });
+    // valores atuais (depois do reset do formulário)
+    $("#editSchool").value = first.school || state.catalog.schools[0]?.id || "";
+    fillRooms();
+    $("#editRoom").value = first.room || "";
+    $("#editNameMode").value = "user";
+    $("#editCustomWrap").hidden = true;
   }
 
   function openLock(ids) {

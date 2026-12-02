@@ -32,6 +32,9 @@ public sealed class AgentConfig
 
     public static string FilePath => Path.Combine(Dir, "agent.json");
 
+    public void Save() =>
+        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+
     public static AgentConfig Load()
     {
         var cfg = File.Exists(FilePath)

@@ -138,6 +138,7 @@
   <button data-ctx="mute">🔇 Silenciar</button>
   <button data-ctx="openUrl">🌐 Abrir link</button>
   <hr>
+  <button data-ctx="edit" data-admin>✏️ Editar PC (sala, nome)…</button>
   <button data-ctx="logoff">Terminar sessão</button>
   <button data-ctx="reboot">Reiniciar</button>
   <button data-ctx="shutdown" class="danger">⏻ Desligar</button>
@@ -152,6 +153,27 @@
     <label>Mensagem <textarea name="text" rows="5" maxlength="4000" required></textarea></label>
     <label class="check"><input type="checkbox" name="allowReply" checked> Permitir resposta</label>
     <div class="actions"><button value="cancel" formnovalidate>Cancelar</button><button value="ok" class="primary">Enviar</button></div>
+  </form>
+</dialog>
+
+<dialog id="editDialog">
+  <form method="dialog" class="dlg">
+    <h2>✏️ Editar PC</h2>
+    <p class="muted" data-targets></p>
+    <p class="muted small">Muda a sala e o nome com que o PC aparece. Fica guardado no PC (a GPO e o AD deixam de o mudar).</p>
+    <label>Escola <select name="school" id="editSchool"></select></label>
+    <label>Sala <input name="room" id="editRoom" list="editRooms" required maxlength="80" placeholder="ex.: Sala TIC1"></label>
+    <datalist id="editRooms"></datalist>
+    <label>Nome que aparece
+      <select name="nameMode" id="editNameMode">
+        <option value="user">Nome completo de quem inicia sessão</option>
+        <option value="login">Nome de início de sessão (ex.: a12345)</option>
+        <option value="pc">Nome do computador</option>
+        <option value="custom">Outro nome…</option>
+      </select></label>
+    <label id="editCustomWrap" hidden>Nome <input name="customName" maxlength="80"></label>
+    <label class="check"><input type="checkbox" name="hideForTeachers"> PC partilhado: só aparece quando é um aluno a usá-lo</label>
+    <div class="actions"><button value="cancel" formnovalidate>Cancelar</button><button value="ok" class="primary">Guardar</button></div>
   </form>
 </dialog>
 

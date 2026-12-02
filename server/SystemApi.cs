@@ -197,32 +197,63 @@ public static class SystemApi
     /// <summary>Duplo clique na pen: pede administrador, instala o .NET se faltar e abre o assistente.</summary>
     public const string PenLauncher =
         "@echo off\r\n" +
-        "rem SalaViva - instalar neste PC (duplo clique)\r\n" +
+        "title SalaViva - instalar neste PC\r\n" +
+        "rem SalaViva - instalar neste PC (duplo clique). Mostra cada passo e o resultado.\r\n" +
         "net session >nul 2>&1\r\n" +
         "if errorlevel 1 (\r\n" +
+        "  echo A pedir permissoes de administrador...\r\n" +
         "  powershell -NoProfile -Command \"Start-Process -FilePath '%~f0' -Verb RunAs\"\r\n" +
         "  exit /b\r\n" +
         ")\r\n" +
+        "echo.\r\n" +
+        "echo  ===== SalaViva: instalar no PC %COMPUTERNAME% =====\r\n" +
+        "echo.\r\n" +
+        "echo [1/3] .NET Framework\r\n" +
         "set NETV=0\r\n" +
         "for /f \"tokens=3\" %%a in ('reg query \"HKLM\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full\" /v Release 2^>nul ^| find \"Release\"') do set NETV=%%a\r\n" +
         "set /a NETD=%NETV% 2>nul\r\n" +
-        "if %NETD% GEQ 394802 goto assistente\r\n" +
-        "if not exist \"%~dp0dotnet\\ndp48-x86-x64-allos-enu.exe\" (\r\n" +
-        "  echo Este PC precisa do .NET Framework 4.8 e a pasta dotnet esta vazia.\r\n" +
-        "  pause\r\n" +
-        "  exit /b\r\n" +
+        "if %NETD% GEQ 394802 (\r\n" +
+        "  echo       OK - ja instalado.\r\n" +
+        "  goto assistente\r\n" +
         ")\r\n" +
-        "echo A instalar o .NET Framework 4.8 - pode demorar 10 minutos. Nao feches esta janela.\r\n" +
+        "if not exist \"%~dp0dotnet\\ndp48-x86-x64-allos-enu.exe\" (\r\n" +
+        "  echo       ERRO: este PC precisa do .NET Framework 4.8 e a pasta dotnet esta vazia.\r\n" +
+        "  goto fim\r\n" +
+        ")\r\n" +
+        "echo       Falta. A instalar o .NET Framework 4.8 - pode demorar 10 minutos...\r\n" +
         "\"%~dp0dotnet\\ndp48-x86-x64-allos-enu.exe\" /passive /norestart\r\n" +
-        "echo .NET terminou com o codigo %errorlevel% (0 ou 3010 = instalado).\r\n" +
+        "set RC=%errorlevel%\r\n" +
+        "if \"%RC%\"==\"0\" echo       OK - .NET instalado.\r\n" +
+        "if \"%RC%\"==\"3010\" echo       OK - .NET instalado. O Windows pede para reiniciar no fim.\r\n" +
+        "if not \"%RC%\"==\"0\" if not \"%RC%\"==\"3010\" (\r\n" +
+        "  echo       ERRO: o .NET terminou com o codigo %RC%. Este PC tem o Windows 7 com Service Pack 1?\r\n" +
+        "  goto fim\r\n" +
+        ")\r\n" +
         ":assistente\r\n" +
-        "start \"\" \"%~dp0leve\\ClassroomAgent.exe\"\r\n" +
-        "exit /b\r\n";
+        "echo.\r\n" +
+        "echo [2/3] Assistente: escolhe a sala e carrega em Instalar; depois FECHA a janela do assistente.\r\n" +
+        "start \"\" /wait \"%~dp0leve\\ClassroomAgent.exe\"\r\n" +
+        "echo.\r\n" +
+        "echo [3/3] A verificar...\r\n" +
+        "sc query ClassroomAgent | find \"RUNNING\" >nul\r\n" +
+        "if errorlevel 1 (\r\n" +
+        "  echo       ERRO: o servico do agente nao esta a correr - a instalacao nao ficou feita.\r\n" +
+        "  goto registo\r\n" +
+        ")\r\n" +
+        "echo       Servico do agente: a correr. A aguardar a ligacao ao servidor (20 s)...\r\n" +
+        "ping -n 21 127.0.0.1 >nul\r\n" +
+        ":registo\r\n" +
+        "echo.\r\n" +
+        "echo Ultimas linhas do registo do agente:\r\n" +
+        "powershell -NoProfile -Command \"$f = Join-Path $env:ProgramData 'ClassroomAgent\\agent.log'; if (-not (Test-Path $f)) { '   (ainda nao ha registo)'; exit }; $t = @(Get-Content $f) | Select-Object -Last 8; $t | ForEach-Object { '   ' + $_ }; $l = ($t | Where-Object { $_ -match 'Ligado a|falhou' } | Select-Object -Last 1); ''; if ($l -match 'Ligado a') { '>>> OK: o PC esta ligado ao servidor e deve aparecer na consola.' } elseif ($l -match 'falhou') { '>>> ERRO: o PC nao consegue ligar ao servidor (ver a linha falhou acima).' } else { '>>> Ainda sem resposta do servidor. Ve as linhas acima.' }\"\r\n" +
+        ":fim\r\n" +
+        "echo.\r\n" +
+        "pause\r\n";
 
     private const string PenReadme =
         "SalaViva - pen de instalacao\r\n\r\n" +
         "Num PC: abre a pasta SalaViva e faz duplo clique em Instalar-SalaViva.cmd.\r\n" +
-        "Pede as credenciais de administrador, instala o .NET se faltar (Windows 7) e abre o assistente:\r\n" +
+        "Pede as credenciais de administrador, instala o .NET se faltar (Windows 7) e abre o assistente.\r\n" +
         "escolhe a escola, a sala e o nome a mostrar, e carrega em Instalar.\r\n\r\n" +
         "ATENCAO: esta pasta tem a chave do servidor (instalar.json). Nao a partilhes; apaga-a no fim.\r\n";
 

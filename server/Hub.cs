@@ -32,6 +32,7 @@ public sealed partial class Hub
         "broadcastStart", "broadcastStop", "watch", "unwatch", "input", "procs", "kill", "type",
         "chat", "notice", "noticeOff", "minimize", "mute",
         "internetOff", "internetOn", "closeAll", "sendFile", "collect", "poll", "pollClose", "demoStart", "demoStop",
+        "configure",
     };
 
     private readonly ServerConfig _cfg;
@@ -769,6 +770,23 @@ public sealed partial class Hub
             case "minimize":
                 foreach (var a in targets) a.SendJson(new { type = "minimize" });
                 break;
+            case "configure":
+            {
+                // editar o PC (só administradores): sala, nome mostrado, PC partilhado. O PC guarda e volta a ligar-se.
+                if (!t.Session.Account.IsAdmin) break;
+                var cfgMsg = new
+                {
+                    type = "configure",
+                    school = Clean(n["school"]?.GetValue<string>(), 40),
+                    room = Clean(n["room"]?.GetValue<string>(), 80),
+                    nameMode = Clean(n["nameMode"]?.GetValue<string>(), 16),
+                    customName = Clean(n["customName"]?.GetValue<string>(), 80),
+                    hideForTeachers = n["hideForTeachers"]?.GetValue<bool>() ?? false,
+                };
+                if (cfgMsg.room.Length == 0) break;
+                foreach (var a in targets) a.SendJson(cfgMsg);
+                break;
+            }
 
             case "mute":
                 var on = n["on"]?.GetValue<bool>() ?? true;

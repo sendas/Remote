@@ -220,6 +220,12 @@ internal sealed class AgentClient
 
     public void Post(object msg) => _ = SendJson(msg);
 
+    /// <summary>Fecha a ligação atual; o ciclo de ligação volta a ligar (e envia o "hello" com a configuração nova).</summary>
+    public void Reconnect()
+    {
+        try { _ws?.Abort(); } catch { }
+    }
+
     private static string? _ownSha;
     /// <summary>SHA-256 do próprio executável (o servidor compara com o da partilha para saber se há versão nova).</summary>
     public static string OwnSha
