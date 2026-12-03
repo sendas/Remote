@@ -21,7 +21,30 @@
     <button type="submit" class="primary big">Entrar</button>
     <p id="loginError" class="error" role="alert"></p>
     <p class="schools">EB Vasco da Gama · ES Eça de Queirós · EB Parque das Nações</p>
+    <p class="small"><a href="#" id="certHelpLink">🔒 Tirar o aviso "ligação não privada" e guardar a palavra-passe</a></p>
   </form>
+  <dialog id="certHelp">
+    <div class="dlg">
+      <h2>🔒 Confiar no servidor da escola</h2>
+      <p class="muted small">O servidor usa um certificado próprio (não comprado). Enquanto o browser não confiar nele, mostra o aviso
+        e o Chrome <strong>não guarda palavras-passe</strong>. Faz isto uma vez em cada dispositivo:</p>
+      <p><a class="button primary" href="/certificado.cer" download>⬇ Descarregar o certificado</a></p>
+      <h3>Mac (Chrome e Safari)</h3>
+      <ol class="small"><li>Abre o ficheiro descarregado → abre-se o <strong>Acesso a Porta-chaves</strong> (Keychain), porta-chaves <strong>Sessão</strong>.</li>
+        <li>Faz duplo clique no certificado <strong>SalaViva / Sala de Aula</strong> → <strong>Confiança</strong> → "Ao usar este certificado": <strong>Confiar sempre</strong>.</li>
+        <li>Fecha a janela (pede a palavra-passe do Mac) e reabre o Chrome.</li></ol>
+      <h3>iPhone / iPad</h3>
+      <ol class="small"><li>Abre este link no <strong>Safari</strong> e toca em <strong>Permitir</strong>.</li>
+        <li>Definições → <strong>Perfil descarregado</strong> → Instalar.</li>
+        <li>Definições → Geral → Informações → <strong>Definições de confiança de certificados</strong> → ativa o certificado.</li></ol>
+      <h3>Windows</h3>
+      <ol class="small"><li>Abre o ficheiro → <strong>Instalar certificado</strong> → Utilizador atual → "Colocar todos os certificados no arquivo seguinte" →
+        <strong>Autoridades de Certificação de Raiz Fidedignas</strong> → Concluir.</li></ol>
+      <p class="muted small">Entra sempre pelo mesmo endereço (ex.: https://10.210.118.246:8443). O certificado é renovado sozinho uma vez por ano:
+        nessa altura repete estes passos.</p>
+      <div class="actions"><button id="certHelpClose" class="primary">Fechar</button></div>
+    </div>
+  </dialog>
 </section>
 
 <!-- ============================ consola ============================ -->

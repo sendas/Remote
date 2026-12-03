@@ -299,3 +299,6 @@ label.inline input { width: auto; }
   .grid { overflow: visible; padding: 10px; gap: 10px; }
   .side { border-left: 0; border-top: 1px solid var(--line); max-height: 70vh; }
 }
+a.button { display: inline-block; padding: 8px 14px; border-radius: 10px; text-decoration: none; }
+a.button.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-text); }
+#certHelp h3 { margin: 12px 0 4px; font-size: 14px; }

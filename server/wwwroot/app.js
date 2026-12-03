@@ -60,6 +60,8 @@
   }).catch(() => {});
 
   // ================================================================== login
+  $("#certHelpLink").addEventListener("click", (e) => { e.preventDefault(); $("#certHelp").showModal(); });
+  $("#certHelpClose").addEventListener("click", () => $("#certHelp").close());
   $("#loginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -74,6 +76,11 @@
       if (!r.ok) { $("#loginError").textContent = j.error || "Falha no login."; return; }
       state.token = j.token;
       sessionStorage.setItem("token", j.token);
+      // pede ao browser para guardar a palavra-passe (Chrome; só funciona quando o certificado é de confiança)
+      try {
+        if (window.PasswordCredential && navigator.credentials)
+          await navigator.credentials.store(new PasswordCredential({ id: f.get("username"), password: f.get("password"), name: f.get("username") }));
+      } catch {}
       showConsole();
     } catch {
       $("#loginError").textContent = "Sem ligação ao servidor.";

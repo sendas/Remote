@@ -127,6 +127,10 @@ TeacherSession? Auth(HttpContext ctx, Hub hub) =>
 
 // nome e frase (públicos: aparecem na página de login)
 app.MapGet("/api/brand", (ServerConfig c) => Results.Json(new { name = c.BrandName, tagline = c.BrandTagline }));
+// certificado público do servidor (sem a chave privada): instalado como "confiável" no Mac/iPhone/PC,
+// o browser deixa de avisar e passa a guardar a palavra-passe
+app.MapGet("/certificado.cer", () => Results.File(cert.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Cert),
+    "application/x-x509-ca-cert", "SalaViva-servidor.cer"));
 
 app.MapGet("/api/me", (HttpContext ctx, Hub hub) =>
 {
