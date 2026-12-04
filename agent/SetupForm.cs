@@ -134,14 +134,48 @@ internal sealed class SetupForm : Form
         _status.Text = "A instalar… (até 30 segundos)";
         var t = new Thread(() =>
         {
+            var started = DateTime.Now;
             var code = Installer.Run(manual: opt);
-            BeginInvoke(new Action(() =>
+            void Show(Color c, string text) => BeginInvoke(new Action(() => { _status.ForeColor = c; _status.Text = text; }));
+            if (code != 0)
             {
-                _go.Enabled = true;
-                _status.ForeColor = code == 0 ? Color.SeaGreen : Color.Firebrick;
-                _status.Text = (code == 0 ? "✔ " : "✖ ") + Installer.LastMessage +
-                               (code == 0 ? "\nO PC deve aparecer na consola dentro de 1 minuto." : "");
-            }));
+                Show(Color.Firebrick, "✖ ERRO: " + Installer.LastMessage);
+                BeginInvoke(new Action(() => _go.Enabled = true));
+                return;
+            }
+            Show(SystemColors.ControlText, "✔ " + Installer.LastMessage + "\n⏳ A verificar a ligação ao servidor (até 40 s)…");
+            // espera que o agente diga "Ligado a" (ou "falhou") no registo, depois de instalado
+            var log = Path.Combine(AgentConfig.Dir, "agent.log");
+            string verdict = "", detail = "";
+            for (var i = 0; i < 40 && verdict == ""; i++)
+            {
+                Thread.Sleep(1000);
+                try
+                {
+                    if (!File.Exists(log)) continue;
+                    var recent = File.ReadAllLines(log).Where(l => l.Length > 19 &&
+                        DateTime.TryParseExact(l.Substring(0, 19), "yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var t) && t >= started.AddSeconds(-2)).ToList();
+                    if (recent.Any(l => l.Contains("Ligado a"))) verdict = "ok";
+                    else if (i >= 20 && recent.LastOrDefault(l => l.Contains("falhou")) is { } f) { verdict = "erro"; detail = f.Substring(20); }
+                }
+                catch { }
+            }
+            var sc = "";
+            try
+            {
+                var psi = new ProcessStartInfo("sc.exe", "query ClassroomAgent") { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
+                using var p = Process.Start(psi)!; sc = p.StandardOutput.ReadToEnd(); p.WaitForExit(5000);
+            }
+            catch { }
+            if (verdict == "ok")
+                Show(Color.SeaGreen, "✔ Instalado e LIGADO ao servidor.\nO PC já aparece na consola, na sala " + opt.Room + ". Podes fechar esta janela.");
+            else if (!sc.Contains("RUNNING"))
+                Show(Color.Firebrick, "✖ Instalado, mas o serviço do agente NÃO está a correr.\nReinicia o PC e corre este assistente outra vez.");
+            else
+                Show(Color.Firebrick, "✖ Instalado, mas o PC ainda NÃO conseguiu ligar ao servidor.\n" +
+                     (detail.Length > 0 ? "Motivo: " + detail : "Sem resposta do servidor ao fim de 40 s.") +
+                     "\nTira uma fotografia a esta janela e envia-a.");
+            BeginInvoke(new Action(() => _go.Enabled = true));
         }) { IsBackground = true };
         t.Start();
     }
