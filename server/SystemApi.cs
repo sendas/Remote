@@ -203,12 +203,23 @@ public static class SystemApi
         "@echo off\r\n" +
         "title SalaViva - instalar neste PC\r\n" +
         "rem SalaViva - instalar neste PC (duplo clique). Mostra cada passo e o resultado.\r\n" +
-        "net session >nul 2>&1\r\n" +
-        "if errorlevel 1 (\r\n" +
-        "  echo A pedir permissoes de administrador...\r\n" +
-        "  powershell -NoProfile -Command \"Start-Process -FilePath '%~f0' -Verb RunAs\"\r\n" +
-        "  exit /b\r\n" +
-        ")\r\n" +
+        "rem fltmc so funciona como administrador (nao depende de servicos nem do PowerShell)\r\n" +
+        "fltmc >nul 2>&1\r\n" +
+        "if not errorlevel 1 goto admin\r\n" +
+        "echo A pedir permissoes de administrador...\r\n" +
+        "powershell -NoProfile -Command \"Start-Process -FilePath '%~f0' -Verb RunAs\" >nul 2>&1\r\n" +
+        "if not errorlevel 1 exit /b\r\n" +
+        "rem PowerShell bloqueado nas contas de alunos: tenta pelo Windows Script Host\r\n" +
+        "echo Set s = CreateObject(\"Shell.Application\"): s.ShellExecute \"%~f0\", \"\", \"\", \"runas\", 1 > \"%TEMP%\\salaviva-elevar.vbs\"\r\n" +
+        "cscript //nologo \"%TEMP%\\salaviva-elevar.vbs\" >nul 2>&1\r\n" +
+        "if not errorlevel 1 exit /b\r\n" +
+        "echo.\r\n" +
+        "echo NAO CONSEGUI pedir permissoes de administrador neste PC.\r\n" +
+        "echo Faz: botao direito em Instalar-SalaViva.cmd ^> Executar como administrador.\r\n" +
+        "echo (ou Ctrl+Shift+Esc ^> Ficheiro ^> Executar nova tarefa ^> marcar privilegios administrativos)\r\n" +
+        "pause\r\n" +
+        "exit /b\r\n" +
+        ":admin\r\n" +
         "echo.\r\n" +
         "echo  ===== SalaViva: instalar no PC %COMPUTERNAME% =====\r\n" +
         "echo.\r\n" +
@@ -254,6 +265,7 @@ public static class SystemApi
         "echo.\r\n" +
         "echo Ultimas linhas do registo do agente:\r\n" +
         "powershell -NoProfile -Command \"$f = Join-Path $env:ProgramData 'ClassroomAgent\\agent.log'; if (-not (Test-Path $f)) { '   (ainda nao ha registo)'; exit }; $t = @(Get-Content $f) | Select-Object -Last 8; $t | ForEach-Object { '   ' + $_ }; $l = ($t | Where-Object { $_ -match 'Ligado a|falhou' } | Select-Object -Last 1); ''; if ($l -match 'Ligado a') { '>>> OK: o PC esta ligado ao servidor e deve aparecer na consola.' } elseif ($l -match 'falhou') { '>>> ERRO: o PC nao consegue ligar ao servidor (ver a linha falhou acima).' } else { '>>> Ainda sem resposta do servidor. Ve as linhas acima.' }\"\r\n" +
+        "if errorlevel 1 findstr /c:\"Ligado a\" /c:\"falhou\" \"%ProgramData%\\ClassroomAgent\\agent.log\"\r\n" +
         ":fim\r\n" +
         "echo.\r\n" +
         "pause\r\n";
