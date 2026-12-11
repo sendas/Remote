@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Security.Cryptography;
 
 namespace ClassroomAgent;
@@ -14,6 +14,29 @@ internal static class Compat
     }
 
     public static string Hex(byte[] data) => BitConverter.ToString(data).Replace("-", "");
+
+    /// <summary>SubjectPublicKeyInfo (DER) de uma chave RSA a partir do RSAPublicKey (para o pin no .NET Framework).</summary>
+    public static byte[] RsaSpki(byte[] rsaPublicKey)
+    {
+        byte[] Tlv(byte tag, byte[] v)
+        {
+            var len = v.Length;
+            byte[] l = len < 0x80 ? new[] { (byte)len }
+                : len < 0x100 ? new byte[] { 0x81, (byte)len }
+                : len < 0x10000 ? new byte[] { 0x82, (byte)(len >> 8), (byte)len }
+                : new byte[] { 0x83, (byte)(len >> 16), (byte)(len >> 8), (byte)len };
+            var r = new byte[1 + l.Length + v.Length];
+            r[0] = tag; l.CopyTo(r, 1); v.CopyTo(r, 1 + l.Length);
+            return r;
+        }
+        var alg = new byte[] { 0x30, 0x0D, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01, 0x05, 0x00 };
+        var bits = new byte[rsaPublicKey.Length + 1];
+        rsaPublicKey.CopyTo(bits, 1);
+        var bitString = Tlv(0x03, bits);
+        var body = new byte[alg.Length + bitString.Length];
+        alg.CopyTo(body, 0); bitString.CopyTo(body, alg.Length);
+        return Tlv(0x30, body);
+    }
 
     public static byte[] Sha256(byte[] data)
     {

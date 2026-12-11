@@ -156,7 +156,14 @@ internal sealed class SetupForm : Form
                     var recent = File.ReadAllLines(log).Where(l => l.Length > 19 &&
                         DateTime.TryParseExact(l.Substring(0, 19), "yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var t) && t >= started.AddSeconds(-2)).ToList();
                     if (recent.Any(l => l.Contains("Ligado a"))) verdict = "ok";
-                    else if (i >= 20 && recent.LastOrDefault(l => l.Contains("falhou")) is { } f) { verdict = "erro"; detail = f.Substring(20); }
+                    else if (i >= 25 && recent.Any(l => l.Contains("falhou")))
+                    {
+                        verdict = "erro";
+                        // um motivo por caminho (rede da escola e HTTPS), já explicado
+                        detail = string.Join("\n", recent.Where(l => l.Contains("falhou"))
+                            .Select(l => Explain(l.Substring(l.IndexOf("Ligação a", StringComparison.Ordinal) >= 0 ? l.IndexOf("Ligação a", StringComparison.Ordinal) : 0)))
+                            .Reverse().GroupBy(x => x.Split(':')[0]).Select(g => "• " + g.First()).Take(3));
+                    }
                 }
                 catch { }
             }
@@ -178,6 +185,24 @@ internal sealed class SetupForm : Form
             BeginInvoke(new Action(() => _go.Enabled = true));
         }) { IsBackground = true };
         t.Start();
+    }
+
+    /// <summary>Acrescenta uma explicação em português aos erros de ligação mais comuns.</summary>
+    private static string Explain(string line)
+    {
+        var l = line.ToLowerInvariant();
+        var why =
+            l.Contains("pipe://") && (l.Contains("acesso") || l.Contains("access") || l.Contains("denied") || l.Contains("negado"))
+                ? " → o servidor recusou este PC: está no domínio da escola?" :
+            l.Contains("pipe://") && (l.Contains("timeout") || l.Contains("tempo") || l.Contains("timed out"))
+                ? " → a rede deste PC não chega ao servidor pela partilha de ficheiros (porta 445)." :
+            l.Contains("pipe://") && (l.Contains("network path") || l.Contains("caminho de rede") || l.Contains("not found"))
+                ? " → não encontra o servidor: o PC está na rede da escola?" :
+            l.Contains("wss://") && l.Contains("windows 7")
+                ? " (normal no Windows 7)" :
+            l.Contains("wss://") && (l.Contains("unable to connect") || l.Contains("não foi possível") || l.Contains("timed out") || l.Contains("tempo"))
+                ? " → a rede deste PC não chega ao servidor pela porta 8443." : "";
+        return line + why;
     }
 
     /// <summary>Abre o assistente, pedindo primeiro permissões de administrador se for preciso.</summary>

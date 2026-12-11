@@ -75,8 +75,25 @@ internal sealed class AgentClient
                 else
                 {
 #if !NET
-                    // Windows 7/8.1 (.NET Framework): só o canal pipe:// é suportado
-                    throw new NotSupportedException("Esta versão do agente só usa pipe://");
+                    // .NET Framework: o WebSocket do Windows só existe a partir do Windows 8 (no Windows 7 fica só o pipe://)
+                    if (Environment.OSVersion.Version < new Version(6, 2))
+                        throw new NotSupportedException("no Windows 7 só funciona a ligação pela rede da escola (pipe://)");
+                    System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+                    System.Net.ServicePointManager.ServerCertificateValidationCallback = (_, cert, _, errors) =>
+                    {
+                        if (cert == null) return false;
+                        if (string.IsNullOrWhiteSpace(_cfg.CertificatePin))
+                            return errors == System.Net.Security.SslPolicyErrors.None;
+                        var want = _cfg.CertificatePin.Replace(":", "").Trim();
+                        if (string.Equals(Compat.Hex(Compat.Sha256(cert.GetRawCertData())), want, StringComparison.OrdinalIgnoreCase)) return true;
+                        var c2 = new System.Security.Cryptography.X509Certificates.X509Certificate2(cert);
+                        return string.Equals(Compat.Hex(Compat.Sha256(Compat.RsaSpki(c2.PublicKey.EncodedKeyValue.RawData))), want, StringComparison.OrdinalIgnoreCase);
+                    };
+                    var cws = new ClientWebSocket();
+                    cws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+                    using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+                        await cws.ConnectAsync(new Uri(url), cts.Token);
+                    ws = cws;
 #else
                     var cws = new ClientWebSocket();
                     cws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
