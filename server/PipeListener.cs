@@ -71,7 +71,7 @@ public sealed class PipeListener : BackgroundService
         }
     }
 
-    private static NamedPipeServerStream Create()
+    internal static NamedPipeServerStream Create()
     {
         const int buf = 256 * 1024;
         if (!OperatingSystem.IsWindows())
