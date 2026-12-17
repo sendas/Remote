@@ -1,4 +1,4 @@
-using System.IO.Pipes;
+﻿using System.IO.Pipes;
 using System.Net.WebSockets;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -71,11 +71,12 @@ public sealed class PipeListener : BackgroundService
         }
     }
 
-    internal static NamedPipeServerStream Create()
+    internal static NamedPipeServerStream Create(string? name = null)
     {
+        var pipeName = name ?? PipeName;
         const int buf = 256 * 1024;
         if (!OperatingSystem.IsWindows())
-            return new NamedPipeServerStream(PipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
+            return new NamedPipeServerStream(pipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
                 PipeTransmissionMode.Byte, PipeOptions.Asynchronous, buf, buf);
 
         var sec = new PipeSecurity();
@@ -87,7 +88,7 @@ public sealed class PipeListener : BackgroundService
             PipeAccessRights.FullControl, AccessControlType.Allow));
         sec.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
             PipeAccessRights.FullControl, AccessControlType.Allow));
-        return NamedPipeServerStreamAcl.Create(PipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
+        return NamedPipeServerStreamAcl.Create(pipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
             PipeTransmissionMode.Byte, PipeOptions.Asynchronous, buf, buf, sec);
     }
 }

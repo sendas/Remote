@@ -10,8 +10,9 @@ namespace ClassroomServer;
 /// </summary>
 public static class Relay
 {
-    public static int Run(string target)
+    public static int Run(string target, string? listen = null)
     {
+        if (!string.IsNullOrWhiteSpace(listen)) RelayService.ListenName = listen;
         var builder = Host.CreateApplicationBuilder();
         builder.Services.AddWindowsService(o => o.ServiceName = "SalaVivaRelay");
         builder.Services.AddHostedService(sp => new RelayService(target, sp.GetRequiredService<ILogger<RelayService>>()));
@@ -22,6 +23,8 @@ public static class Relay
 
 public sealed class RelayService : BackgroundService
 {
+    /// <summary>Nome do pipe onde o reencaminhador escuta (por omissão o mesmo do servidor).</summary>
+    public static string ListenName = PipeListener.PipeName;
     private readonly string _target;
     private readonly ILogger<RelayService> _log;
 
@@ -33,11 +36,12 @@ public sealed class RelayService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        _log.LogInformation("Reencaminhador: \\\\{Me}\\pipe\\{Pipe} -> \\\\{Target}\\pipe\\{Pipe}", Environment.MachineName, PipeListener.PipeName, _target);
+        // (texto montado antes: um modelo de registo com nomes repetidos fazia o serviço ir abaixo)
+        try { _log.LogInformation("{Msg}", $@"Reencaminhador: \\{Environment.MachineName}\pipe\{PipeListener.PipeName} -> \\{_target}\pipe\{PipeListener.PipeName}"); } catch { }
         while (!ct.IsCancellationRequested)
         {
             NamedPipeServerStream server;
-            try { server = PipeListener.Create(); }
+            try { server = PipeListener.Create(ListenName); }
             catch (Exception ex) { _log.LogError("Não consegui criar o pipe: {Msg}", ex.Message); await Task.Delay(5000, ct); continue; }
             try { await server.WaitForConnectionAsync(ct); }
             catch { server.Dispose(); if (ct.IsCancellationRequested) break; continue; }

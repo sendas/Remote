@@ -345,8 +345,8 @@ internal static class Cli
     {
         switch (args[0])
         {
-            case "relay" when args.Length == 2:
-                return Relay.Run(args[1]);
+            case "relay" when args.Length is 2 or 3:
+                return Relay.Run(args[1], args.Length == 3 ? args[2] : null);
             case "set-password" when args.Length == 3:
             case "add-teacher" when args.Length >= 3:
             {
