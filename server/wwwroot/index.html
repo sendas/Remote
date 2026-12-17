@@ -20,7 +20,10 @@
     <label>Palavra-passe <input name="password" type="password" autocomplete="current-password" required></label>
     <button type="submit" class="primary big">Entrar</button>
     <p id="loginError" class="error" role="alert"></p>
-    <p class="schools">EB Vasco da Gama · ES Eça de Queirós · EB Parque das Nações</p>
+    <div class="agrupamento">
+      <img src="agrupamento.png" alt="Agrupamento de Escolas Eça de Queirós" width="120" height="46">
+      <p class="schools">Agrupamento de Escolas Eça de Queirós<br>EB Vasco da Gama · ES Eça de Queirós · EB Parque das Nações</p>
+    </div>
     <p class="small"><a href="#" id="certHelpLink">🔒 Tirar o aviso "ligação não privada" e guardar a palavra-passe</a></p>
   </form>
   <dialog id="certHelp">
@@ -51,7 +54,8 @@
 <section id="console" class="console" hidden>
   <header class="topbar">
     <div class="brand"><img src="logo.svg" alt="" width="30" height="30"><span data-brand-name>SalaViva</span>
-      <small id="appVersion" class="app-version" title="Versão do servidor e data da última atualização"></small></div>
+      <small id="appVersion" class="app-version" title="Versão do servidor e data da última atualização"></small>
+      <img src="agrupamento.png" alt="Agrupamento de Escolas Eça de Queirós" title="Agrupamento de Escolas Eça de Queirós" class="topbar-ae" height="22"></div>
     <select id="roomFilter" class="room-select" aria-label="Sala"></select>
     <input id="search" type="search" placeholder="Procurar PC ou aluno…" aria-label="Procurar">
     <span id="counts" class="counts"></span>

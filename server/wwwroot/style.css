@@ -302,3 +302,11 @@ label.inline input { width: auto; }
 a.button { display: inline-block; padding: 8px 14px; border-radius: 10px; text-decoration: none; }
 a.button.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-text); }
 #certHelp h3 { margin: 12px 0 4px; font-size: 14px; }
+
+.agrupamento { display: grid; justify-items: center; gap: 6px; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.agrupamento img { width: 120px; height: auto; }
+.agrupamento .schools { margin: 0; }
+.topbar-ae { height: 22px; width: auto; margin-left: 6px; opacity: .95; }
+@media (max-width: 900px) { .topbar-ae { display: none; } }
+.agrupamento .schools { text-wrap: balance; }
+#certHelpLink { display: block; text-align: center; color: var(--muted); }
