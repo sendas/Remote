@@ -16,33 +16,41 @@ Tudo fica registado num **log de auditoria** (quem fez o quê e quando).
 
 ---
 
-## Arquitetura (e porque funciona com VLANs e hotspot)
+## Arquitetura (e porque funciona com VLANs separadas)
 
 ```
- VLAN alunos                      Servidor Windows                VLAN professores / hotspot
-┌──────────────┐  wss:8443   ┌──────────────────────────┐  https:8443  ┌────────────────────┐
-│ PC aluno     │────────────▶│ ClassroomServer          │◀─────────────│ Browser (Mac/Win)  │
-│ ClassroomAgent│ (saída)    │ - consola web            │              │ consola do professor│
-│ (serviço)    │             │ - relay de imagens/cmds  │              └────────────────────┘
-└──────────────┘             │ - auditoria              │
-        ...                  └──────────────────────────┘
+ PCs dos alunos (qualquer VLAN)        ESEQ-SERVER (Windows 2008 R2)            Professor (Mac/Win/telemóvel)
+┌───────────────────┐ SMB 445 (pipe) ┌──────────────────────────────┐ https:8443 ┌────────────────────┐
+│ ClassroomAgent    │───────────────▶│ ClassroomServer               │◀───────────│ consola no browser │
+│ (serviço SYSTEM)  │  ou wss:8443   │ - consola web + API           │            └────────────────────┘
+└───────────────────┘                │ - relay de imagens e comandos │
+        │ (rede sem acesso direto)   │ - auditoria, atualizações     │
+        ▼                            └──────────────────────────────┘
+┌───────────────────┐ SMB 445 (pipe)               ▲
+│ reencaminhador no │──────────────────────────────┘
+│ controlador de    │  (ex.: switch das salas TIC, Wi-Fi minedu)
+│ domínio (relay)   │
+└───────────────────┘
 ```
 
-- **Os PCs dos alunos ligam-se ao servidor** (ligação de saída). O professor também se liga ao servidor.
-  Não é preciso tráfego direto entre a VLAN dos alunos e a dos professores, nem descoberta por broadcast
-  (que não atravessa VLANs). Só é preciso que **as duas VLANs cheguem ao servidor na porta 8443/TCP**.
-- A **partilha de ecrã do professor** é enviada uma vez para o servidor, que a distribui pelos PCs.
-  Num hotspot, o professor só faz *upload* de um fluxo, não de 30.
-- O servidor guarda a última miniatura de cada PC e descarta imagens antigas quando a rede é lenta,
-  por isso um professor em 4G não fica com atraso acumulado.
+- **Os PCs ligam-se ao servidor** (ligação de saída). O caminho principal é um *named pipe* por SMB (porta 445),
+  que já passa entre as VLANs do domínio; a alternativa é `wss://…:8443`. Por último tentam o reencaminhador.
+- O **reencaminhador** (`ClassroomServer.exe relay ESEQ-SERVER`, serviço SalaVivaRelay) corre num servidor a que
+  as redes isoladas chegam (o controlador de domínio) e passa as ligações ao servidor sem as ler.
+- O servidor só fala com os PCs pelas ligações que eles abrem: **não precisa de chegar às VLANs dos alunos**.
+  A instalação faz-se pela GPO (script de arranque + tarefa imediata) ou à mão com o assistente
+  (`Instalar-SalaViva.cmd`).
+- Atualizações: o servidor atualiza-se do GitHub (release `auto`) à noite e renova o agente na partilha;
+  os agentes atualizam-se sozinhos a partir da partilha.
 
-### Regras de firewall a pedir à equipa de rede
+### Portas usadas
 
-| Origem              | Destino            | Porta     | Para quê                          |
-|---------------------|--------------------|-----------|-----------------------------------|
-| VLAN alunos         | Servidor           | TCP 8443  | Agentes                           |
-| VLAN professores    | Servidor           | TCP 8443  | Consola web                       |
-| (opcional) Internet | Servidor (túnel)   | —         | Usar a partir do hotspot (abaixo) |
+| Origem              | Destino                 | Porta     | Para quê                                  |
+|---------------------|-------------------------|-----------|-------------------------------------------|
+| PCs dos alunos      | Servidor                | TCP 445   | Agentes (pipe `SalaDeAula`) e instalação  |
+| PCs dos alunos      | Servidor                | TCP 8443  | Agentes (alternativa, Windows 8–11)       |
+| Redes isoladas      | Controlador de domínio  | TCP 445   | Agentes pelo reencaminhador               |
+| Professores         | Servidor                | TCP 8443  | Consola web                               |
 
 ### Usar a partir do hotspot do telemóvel
 
