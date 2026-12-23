@@ -32,6 +32,11 @@ Aparece "Nova versão descarregada… vai reiniciar dentro de ~1 minuto". Passad
 
 (Ou na consola: ⚙️ Sistema e instalação → **Atualizar já**.) A versão também aparece no topo da consola.
 
+**Proteções.** Cada versão só é publicada depois de passar testes em Windows (instalação, ligação por todos os
+caminhos, atualização). Se uma versão nova do servidor não arrancar em 90 segundos, é **reposta a anterior** e a
+consola diz-o em ⚙️ Sistema e instalação → Resultado. Os PCs que não chegam à partilha (switch, minedu) recebem a
+atualização do agente pela própria ligação, desde que já tenham a versão 2.1.56 ou mais recente.
+
 > O **reencaminhador** (secção 7) não se atualiza sozinho: depois de uma atualização que o altere,
 > repete o `Copy-Item` da secção 7.
 
@@ -118,6 +123,7 @@ em pastas partilhadas com outras pessoas; apaga-a no fim.
 | Presenças | ⋯ Mais → 📋 **Exportar lista** |
 
 Atalhos: clique seleciona; **Ctrl/Cmd + clique** vários; **duplo clique** em grande; **botão direito** menu do PC.
+Bloqueios e "Sem Internet" esquecidos são levantados à meia-noite: não passam para as aulas do dia seguinte.
 No telemóvel a consola também funciona (a página desliza; um cartão por linha).
 
 ## 7. Redes que não chegam ao servidor (switch das salas TIC, Wi-Fi minedu)
