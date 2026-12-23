@@ -35,7 +35,7 @@ Aparece "Nova versão descarregada… vai reiniciar dentro de ~1 minuto". Passad
 **Proteções.** Cada versão só é publicada depois de passar testes em Windows (instalação, ligação por todos os
 caminhos, atualização). Se uma versão nova do servidor não arrancar em 90 segundos, é **reposta a anterior** e a
 consola diz-o em ⚙️ Sistema e instalação → Resultado. Os PCs que não chegam à partilha (switch, minedu) recebem a
-atualização do agente pela própria ligação, desde que já tenham a versão 2.1.56 ou mais recente.
+atualização do agente pela própria ligação, desde que já tenham a versão 2.1.59 ou mais recente.
 
 > O **reencaminhador** (secção 7) não se atualiza sozinho: depois de uma atualização que o altere,
 > repete o `Copy-Item` da secção 7.
