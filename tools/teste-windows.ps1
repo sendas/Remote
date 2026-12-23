@@ -54,7 +54,12 @@ foreach ($r in $rotas.Keys) {
     Passo "Agente por $r"
     Json @{ ServerUrls = $rotas[$r]; EnrollmentKey = $cfg.EnrollmentKey; CertificatePin = $pin; Room = 'Teste'; School = 'EBVG' } "$pd\agent.json"
     $a = Start-Process "$dep\leve\ClassroomAgent.exe" '--console' -PassThru
-    try { Consola 60 'ligado,thumb,grande' } finally { Stop-Process $a -Force -EA SilentlyContinue; Start-Sleep 1 }
+    $n = $r + '.bin'; $fx = [byte[]]::new(3MB); [Random]::new(1).NextBytes($fx); [IO.File]::WriteAllBytes("$T\$n", $fx)
+    try {
+        Consola 60 "ligado,thumb,grande,ficheiro=$T\$n"
+        $c = Get-ChildItem "$env:PUBLIC\Documents" -Recurse -Filter $n -EA SilentlyContinue | Select-Object -First 1
+        if (-not $c -or (Hash $c.FullName) -ne (Hash "$T\$n")) { Registos; throw "O ficheiro não chegou inteiro por $r." }
+    } finally { Stop-Process $a -Force -EA SilentlyContinue; Start-Sleep 1 }
 }
 
 Passo 'Chave errada não pode parecer ligada'
