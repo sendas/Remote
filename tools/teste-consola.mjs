@@ -3,7 +3,7 @@
 //   ligado  thumb  grande  atual (agente na versão da partilha)  por-atribuir
 const [secs, id, conds] = process.argv.slice(2);
 const want = new Set(conds.split(","));
-const base = "localhost:8443";
+const base = "127.0.0.1:8443";
 const r = await fetch(`https://${base}/api/login`, { method: "POST", headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ username: "teste", password: "palavra-passe-de-teste" }) });
 if (!r.ok) { console.error("login:", r.status, await r.text()); process.exit(1); }

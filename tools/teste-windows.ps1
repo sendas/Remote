@@ -18,8 +18,8 @@ function Registos {
 }
 function Consola($s, $c) { node "$root\tools\teste-consola.mjs" $s $pc $c; if ($LASTEXITCODE) { Registos; throw "Falhou: $c" } }
 function EsperaServidor {
-    foreach ($i in 1..40) { try { Invoke-RestMethod https://localhost:8443/api/brand -SkipCertificateCheck -TimeoutSec 2 | Out-Null; return } catch { Start-Sleep 1 } }
-    Registos; throw 'O servidor não responde.'
+    foreach ($i in 1..40) { try { Invoke-RestMethod https://127.0.0.1:8443/api/brand -SkipCertificateCheck -TimeoutSec 5 | Out-Null; return } catch { $e = $_; Start-Sleep 1 } }
+    Registos; Get-Service ClassroomServer; netstat -ano | findstr 8443; throw "O servidor não responde: $e"
 }
 function Json($o, $f) { $o | ConvertTo-Json -Depth 5 | Set-Content $f -Encoding utf8 }
 function Hash($f) { (Get-FileHash $f).Hash }
@@ -46,8 +46,8 @@ Start-Process "$T\Reencaminhador.exe" 'relay localhost SalaDeAulaR' -RedirectSta
 
 $rotas = [ordered]@{
     'pipe'            = @('pipe://localhost/SalaDeAula')
-    'HTTPS'           = @('wss://localhost:8443/ws/agent')
-    'reencaminhador'  = @('pipe://servidor-que-nao-existe/SalaDeAula', 'wss://localhost:1/ws/agent', 'pipe://localhost/SalaDeAulaR')
+    'HTTPS'           = @('wss://127.0.0.1:8443/ws/agent')
+    'reencaminhador'  = @('pipe://servidor-que-nao-existe/SalaDeAula', 'wss://127.0.0.1:1/ws/agent', 'pipe://localhost/SalaDeAulaR')
 }
 foreach ($r in $rotas.Keys) {
     Passo "Agente por $r"
