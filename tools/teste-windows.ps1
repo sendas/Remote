@@ -33,6 +33,7 @@ Copy-Item "$root\publish\agent\leve" "$pen\leve" -Recurse
 & "$srv\ClassroomServer.exe" add-teacher teste palavra-passe-de-teste | Out-Null
 $cfgFile = "$srv\data\classroom-server.json"
 $cfg = Get-Content $cfgFile -Raw | ConvertFrom-Json
+$cfg.StudentLogins = $env:USERNAME   # senão os PCs "Por atribuir" ficam (e bem) escondidos
 $cfg.DeployDir = $dep; $cfg.AutoUpdate = $false; $cfg.TlsEngine = 'managed'   # o motor usado no Server 2008 R2
 Json $cfg $cfgFile
 $pin = (& "$srv\ClassroomServer.exe" show-pin | Select-Object -Last 1).Trim()
