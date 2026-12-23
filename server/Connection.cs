@@ -146,6 +146,8 @@ public sealed class AgentConnection : Connection
     public bool HideForTeachers { get; set; }
     /// <summary>Calculado pelo hub quando muda o utilizador: true = não aparece a ninguém.</summary>
     public bool HiddenNow { get; set; }
+    /// <summary>Já recebeu o pacote de atualização nesta ligação.</summary>
+    public bool PackageSent { get; set; }
 
     /// <summary>Nome a mostrar no cartão, conforme NameMode; vazio = o habitual (nome completo do aluno).</summary>
     public string Label => NameMode switch

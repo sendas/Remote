@@ -3,6 +3,8 @@ name: Compilar Sala de Aula
 on:
   push:
     branches: ["**"]
+    # só documentação: não gera versão nova (o servidor da escola não precisa de reiniciar)
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 permissions:
@@ -19,6 +21,15 @@ jobs:
       - name: Compilar servidor e agente
         shell: pwsh
         run: ./build.ps1
+
+      # se algum teste falhar, a versão não é publicada e o servidor da escola não a recebe
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Testar em Windows (servidor, reencaminhador, agente, instalação e atualizações)
+        shell: pwsh
+        timeout-minutes: 15
+        run: ./tools/teste-windows.ps1
 
       - uses: actions/upload-artifact@v4
         with:

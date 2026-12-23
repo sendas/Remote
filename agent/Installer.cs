@@ -229,6 +229,8 @@ internal static class Installer
         if (ind is System.Text.Json.Nodes.JsonValue b && b.TryGetValue<bool>(out var bv)) cfg.ShowViewIndicator = bv;
         var tr = n.FirstOrDefault(p => p.Key.Equals("ShowTrayIcon", StringComparison.OrdinalIgnoreCase)).Value;
         if (tr is System.Text.Json.Nodes.JsonValue tb && tb.TryGetValue<bool>(out var tbv)) cfg.ShowTrayIcon = tbv;
+        var td = n.FirstOrDefault(p => p.Key.Equals("InstalarTodos", StringComparison.OrdinalIgnoreCase)).Value;
+        if (td is System.Text.Json.Nodes.JsonValue dv && dv.TryGetValue<bool>(out var dbv)) cfg.InstalarTodos = dbv;
         if (n.FirstOrDefault(p => p.Key.Equals("NomesSalas", StringComparison.OrdinalIgnoreCase)).Value is System.Text.Json.Nodes.JsonObject nomes)
             foreach (var kv in nomes) cfg.NomesSalas[kv.Key] = kv.Value?.ToString() ?? "";
         return cfg;
@@ -263,6 +265,7 @@ internal static class Installer
     /// </summary>
     private static (string School, string Folder)? FindRoom(InstallConfig cfg, List<string> macs)
     {
+        if (string.IsNullOrWhiteSpace(cfg.PastaSalas)) return null; // instalação sem AD
         var parts = macs.SelectMany(m => new[] { $"(sAMAccountName={m})", $"(userPrincipalName={m}@*)" }).ToList();
         parts.Add($"(cn={Environment.MachineName})");
         using var root = new DirectoryEntry("LDAP://" + cfg.PastaSalas);

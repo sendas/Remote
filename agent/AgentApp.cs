@@ -55,6 +55,7 @@ internal sealed class AgentApp : ApplicationContext
         _client.Command += n => _ui.BeginInvoke((Action)(() => OnCommand(n)));
         _client.ShareFrame += OnShareFrame;
         _client.FileChunk += Classroom.FileChunk;
+        _client.PackageReceived += OnPackage;
         Classroom.EnsureFolders(fixAcl: true);
         if (Program.RunningAsSystem) Classroom.SetInternet(true); // nunca fica sem Internet "esquecida" de uma sessão anterior
         _client.ConnectionChanged += up => _ui.BeginInvoke((Action)(() =>
@@ -111,8 +112,9 @@ internal sealed class AgentApp : ApplicationContext
             if (_noInternet) SetInternet(true);
         }
 
-        // muda o utilizador (login/logout) -> avisa o servidor
-        if (_tick % 10 == 0)
+        // muda o utilizador (login/logout) -> avisa o servidor (a cada segundo: num PC partilhado, o ecrã
+        // de um professor tem de desaparecer logo da consola)
+        if (_tick % 2 == 0)
         {
             var u = CurrentUser();
             if (u != _user)
@@ -139,7 +141,7 @@ internal sealed class AgentApp : ApplicationContext
                 case "minimize": MinimizeAll(); break;
                 case "internet": SetInternet(n["on"]?.GetValue<bool>() ?? true); break;
                 case "closeAll": Classroom.CloseAll(_session); break;
-                case "selfUpdate": SelfUpdate(n["path"]?.GetValue<string>() ?? ""); break;
+                case "selfUpdate": SelfUpdate(n["path"]?.GetValue<string>() ?? "", n["direct"]?.GetValue<bool>() ?? false); break;
                 case "fileReceived": FileReceived(n["path"]?.GetValue<string>() ?? ""); break;
                 case "collect": _ = Classroom.Collect(_client, n["batch"]?.GetValue<string>() ?? "entrega"); break;
                 case "poll": ShowPoll(n); break;
@@ -336,22 +338,70 @@ internal sealed class AgentApp : ApplicationContext
     }
 
     /// <summary>
-    /// Há versão nova na partilha: corre o instalador de lá (o mesmo da GPO). Ele para este agente, troca os
-    /// ficheiros e volta a arrancá-lo — demora segundos. Nunca a meio de um bloqueio ou partilha, e no máximo
-    /// uma tentativa a cada 6 horas (para não entrar em ciclo se algo correr mal).
+    /// Há versão nova: corre o instalador da partilha (o mesmo da GPO). Se este PC não chega à partilha (ex.: só se
+    /// liga pelo reencaminhador), pede a atualização pela própria ligação. O instalador para este agente, troca os
+    /// ficheiros e volta a arrancá-lo — demora segundos. Nunca a meio de um bloqueio ou partilha, e no máximo uma
+    /// tentativa a cada 6 horas (para não entrar em ciclo se algo correr mal).
     /// </summary>
-    private void SelfUpdate(string path)
+    private void SelfUpdate(string path, bool direct)
     {
-        if (!Program.RunningAsSystem || path.Length == 0 || _lock != null || _broadcast != null) return;
-        var stamp = Path.Combine(AgentConfig.Dir, "ultima-atualizacao.txt");
+        if (!MayUpdate() || path.Length == 0) return;
+        Task.Run(() =>
+        {
+            // fora da thread da interface: um servidor inacessível pode demorar um minuto a responder
+            var probe = Task.Run(() => { try { return File.Exists(path); } catch { return false; } });
+            if (probe.Wait(10000) && probe.Result) _ui.BeginInvoke((Action)(() => LaunchUpdate(path)));
+            else if (direct)
+            {
+                Log.Write("Sem acesso à partilha: a pedir a atualização pela ligação ao servidor");
+                _client.Post(new { type = "needPackage" });
+            }
+            else Log.Write("Atualização: sem acesso a " + path);
+        });
+    }
+
+    private static string UpdateStamp => Path.Combine(AgentConfig.Dir, "ultima-atualizacao.txt");
+
+    private bool MayUpdate() =>
+        Program.RunningAsSystem && _lock == null && _broadcast == null &&
+        !(File.Exists(UpdateStamp) && DateTime.UtcNow - File.GetLastWriteTimeUtc(UpdateStamp) < TimeSpan.FromHours(6));
+
+    private void LaunchUpdate(string exe)
+    {
+        if (!MayUpdate()) return;
         try
         {
-            if (File.Exists(stamp) && DateTime.UtcNow - File.GetLastWriteTimeUtc(stamp) < TimeSpan.FromHours(6)) return;
-            File.WriteAllText(stamp, DateTime.Now.ToString("s"));
-            Log.Write("A atualizar a partir de " + path);
-            Process.Start(new ProcessStartInfo(path, "--atualizar") { UseShellExecute = false, CreateNoWindow = true });
+            File.WriteAllText(UpdateStamp, DateTime.Now.ToString("s"));
+            Log.Write("A atualizar a partir de " + exe);
+            Process.Start(new ProcessStartInfo(exe, "--atualizar") { UseShellExecute = false, CreateNoWindow = true });
         }
         catch (Exception ex) { Log.Write("Atualização: " + ex.Message); }
+    }
+
+    /// <summary>Pacote de atualização recebido pela ligação: confirma-o, descompacta-o e corre o instalador.</summary>
+    private void OnPackage(byte[] zip, string sha)
+    {
+        if (!Program.RunningAsSystem) return;
+        try
+        {
+            if (!string.Equals(Compat.Hex(Compat.Sha256(zip)), sha, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("pacote corrompido");
+            // pasta só acessível ao sistema e aos administradores (permissões postas pelo instalador)
+            var dir = Path.Combine(AgentConfig.Dir, "pacote");
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            var leve = Path.Combine(dir, "leve");
+            Directory.CreateDirectory(leve);
+            using (var z = new System.IO.Compression.ZipArchive(new MemoryStream(zip)))
+                foreach (var e in z.Entries.Where(e => e.Name.Length > 0))
+                {
+                    var dest = e.FullName == "instalar.json" ? Path.Combine(dir, "instalar.json") : Path.Combine(leve, Path.GetFileName(e.Name));
+                    using var from = e.Open();
+                    using var to = File.Create(dest);
+                    from.CopyTo(to);
+                }
+            _ui.BeginInvoke((Action)(() => LaunchUpdate(Path.Combine(leve, "ClassroomAgent.exe"))));
+        }
+        catch (Exception ex) { Log.Write("Atualização pela ligação: " + ex.Message); }
     }
 
     /// <summary>O administrador editou este PC na consola: guarda a sala/nome e volta a ligar.</summary>

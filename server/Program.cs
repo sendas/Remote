@@ -323,6 +323,7 @@ app.Map("/ws/teacher", async (HttpContext ctx, Hub hub) =>
 });
 
 SystemApi.Map(app);
+app.Lifetime.ApplicationStarted.Register(Updater.MarkStarted);
 app.Lifetime.ApplicationStopping.Register(() =>
 {
     try { app.Services.GetRequiredService<SeenStore>().Flush(); } catch { }
@@ -347,6 +348,9 @@ internal static class Cli
         {
             case "relay" when args.Length is 2 or 3:
                 return Relay.Run(args[1], args.Length == 3 ? args[2] : null);
+            case "swap-script" when args.Length == 4: // usado nos testes automáticos
+                File.WriteAllText(Path.Combine(args[3], "trocar.cmd"), Updater.SwapScript(args[1], args[2], args[3]));
+                return 0;
             case "set-password" when args.Length == 3:
             case "add-teacher" when args.Length >= 3:
             {

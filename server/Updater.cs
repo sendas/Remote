@@ -98,7 +98,7 @@ public sealed class Updater : BackgroundService
         var agentMsg = "";
         var agentAsset = assets.FirstOrDefault(a => string.Equals((string?)a?["name"], "SalaViva-Agente.zip", StringComparison.OrdinalIgnoreCase));
         if (agentAsset != null && (force || (InWindow() && !TeachersOnline())))
-            agentMsg = await RefreshAgentShare((string)agentAsset["browser_download_url"]!, (string?)agentAsset["updated_at"] ?? "", ct);
+            agentMsg = await RefreshAgentShare((string)agentAsset["browser_download_url"]!, (string?)agentAsset["updated_at"] ?? "", ct, (string?)agentAsset["digest"]);
 
         // 2) o próprio servidor
         var state = ReadState();
@@ -107,13 +107,15 @@ public sealed class Updater : BackgroundService
         // (se uma troca anterior falhou, volta a tentar)
         if (state.Size == size && state.UpdatedAt == updatedAt && state.ExeSha == runningSha)
             return "Já está na versão mais recente." + agentMsg;
+        if (!force && File.Exists(FailedFile) && state.Size == size && state.UpdatedAt == updatedAt)
+            return "A última versão não arrancou e foi reposta a anterior. À espera de uma versão corrigida." + agentMsg;
         if (!force && (!InWindow() || TeachersOnline()))
             return $"Há versão nova; fica para a janela de manutenção ({_cfg.UpdateWindow}) sem consolas abertas.";
 
         var upd = Path.GetDirectoryName(StateFile)!;
         Directory.CreateDirectory(upd);
         var zip = Path.Combine(upd, "novo.zip");
-        await Download(url, zip, ct);
+        await Download(url, zip, ct, (string?)asset["digest"]);
 
         // o ZIP traz o ClassroomServer.exe e a pasta wwwroot (a consola web)
         var newDir = Path.Combine(upd, "novo");
@@ -140,7 +142,7 @@ public sealed class Updater : BackgroundService
     }
 
     /// <summary>Atualiza C:\Deploy\SalaDeAula\leve (e o instalar-agora.ps1) com o agente da release.</summary>
-    private async Task<string> RefreshAgentShare(string url, string updatedAt, CancellationToken ct)
+    private async Task<string> RefreshAgentShare(string url, string updatedAt, CancellationToken ct, string? digest)
     {
         var deploy = _cfg.DeployDir;
         var leve = Path.Combine(deploy, "leve");
@@ -152,7 +154,7 @@ public sealed class Updater : BackgroundService
         if (Directory.Exists(dir)) Directory.Delete(dir, true);
         Directory.CreateDirectory(dir);
         var zip = Path.Combine(dir, "agente.zip");
-        await Download(url, zip, ct);
+        await Download(url, zip, ct, digest);
         ZipFile.ExtractToDirectory(zip, Path.Combine(dir, "x"));
         var newLeve = Directory.GetDirectories(Path.Combine(dir, "x"), "leve", SearchOption.AllDirectories).FirstOrDefault();
         if (newLeve == null) return " (o ZIP do agente não tem a pasta leve)";
@@ -173,12 +175,21 @@ public sealed class Updater : BackgroundService
     /// <summary>Avisa o hub para mandar os PCs ligados atualizarem-se.</summary>
     public static event Action? AgentShareChanged;
 
-    private async Task Download(string url, string dest, CancellationToken ct)
+    /// <summary>Descarrega e confirma o ficheiro com o SHA-256 publicado pelo GitHub ("sha256:…").</summary>
+    private async Task Download(string url, string dest, CancellationToken ct, string? digest)
     {
-        using var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-        resp.EnsureSuccessStatusCode();
-        await using var fs = File.Create(dest);
-        await resp.Content.CopyToAsync(fs, ct);
+        using (var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct))
+        {
+            resp.EnsureSuccessStatusCode();
+            await using var fs = File.Create(dest);
+            await resp.Content.CopyToAsync(fs, ct);
+        }
+        if (digest?.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) == true &&
+            !Sha256(dest).Equals(digest[7..], StringComparison.OrdinalIgnoreCase))
+        {
+            File.Delete(dest);
+            throw new IOException("o ficheiro descarregado veio corrompido; tenta de novo");
+        }
     }
 
     private static bool SameDir(string a, string b)
@@ -190,33 +201,88 @@ public sealed class Updater : BackgroundService
         return fa.All(f => Sha256(Path.Combine(a, f!)) == Sha256(Path.Combine(b, f!)));
     }
 
-    /// <summary>Agenda uma tarefa única (SYSTEM) que para o serviço, troca o exe e a consola web, e volta a arrancar.</summary>
-    private void ScheduleSwap(string newDir, string targetDir)
+    private static string StartedFile => Path.Combine(ServerConfig.DataDir, "update", "arrancou.txt");
+    private static string FailedFile => Path.Combine(ServerConfig.DataDir, "update", "falhou.txt");
+
+    /// <summary>Chamado quando o servidor já aceita ligações: diz ao script de troca que a versão nova arrancou.</summary>
+    public static void MarkStarted()
     {
-        var dir = Path.GetDirectoryName(StateFile)!;
-        var cmd = Path.Combine(dir, "trocar.cmd");
-        File.WriteAllText(cmd, string.Join("\r\n", new[]
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(StartedFile)!);
+            File.WriteAllText(StartedFile, AppVersion.Version);
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Script que troca o programa: guarda a versão atual, instala a nova e espera até 90 s que ela arranque.
+    /// Se não arrancar, repõe a anterior — uma versão com defeito nunca deixa a escola sem consola de manhã.
+    /// </summary>
+    public static string SwapScript(string newDir, string targetDir, string updateDir)
+    {
+        var old = Path.Combine(updateDir, "anterior");
+        string Q(params string[] p) => "\"" + Path.Combine(p) + "\"";
+        return string.Join("\r\n", new[]
         {
             "@echo off",
             // net stop pode ficar pendurado: em segundo plano, com limite, e depois mata o processo
             "start \"\" /b net stop ClassroomServer",
             "ping -n 21 127.0.0.1 > nul",
-            "taskkill /f /im ClassroomServer.exe > nul 2>&1",
-            "ping -n 4 127.0.0.1 > nul",
-            "set n=0",
-            ":copiar",
-            $"copy /y \"{Path.Combine(newDir, "ClassroomServer.exe")}\" \"{Path.Combine(targetDir, "ClassroomServer.exe")}\" && goto copiado",
-            "set /a n+=1",
-            "if %n% geq 10 goto copiado",
-            "taskkill /f /im ClassroomServer.exe > nul 2>&1",
-            "ping -n 4 127.0.0.1 > nul",
-            "goto copiar",
-            ":copiado",
-            $"xcopy /e /y /i \"{Path.Combine(newDir, "wwwroot")}\" \"{Path.Combine(targetDir, "wwwroot")}\"",
+            "call :matar",
+            $"if exist {Q(old)} rmdir /s /q {Q(old)}",
+            $"mkdir {Q(old)}",
+            $"copy /y {Q(targetDir, "ClassroomServer.exe")} {Q(old, "ClassroomServer.exe")}",
+            $"xcopy /e /y /i {Q(targetDir, "wwwroot")} {Q(old, "wwwroot")}",
+            $"del /q {Q(updateDir, "arrancou.txt")} {Q(updateDir, "falhou.txt")} 2> nul",
+            $"set ORIGEM={newDir}",
+            "call :instalar",
+            "if errorlevel 1 goto repor",
             "net start ClassroomServer",
+            "set n=0",
+            ":esperar",
+            $"if exist {Q(updateDir, "arrancou.txt")} goto fim",
+            "set /a n+=1",
+            "if %n% geq 18 goto repor",
+            "ping -n 6 127.0.0.1 > nul",
+            "goto esperar",
+            ":repor",
+            $"echo falhou> {Q(updateDir, "falhou.txt")}",
+            "start \"\" /b net stop ClassroomServer",
+            "ping -n 6 127.0.0.1 > nul",
+            $"set ORIGEM={old}",
+            "call :instalar",
+            "net start ClassroomServer",
+            ":fim",
             "schtasks /delete /tn SalaVivaUpdate /f",
             "exit /b 0",
-        }));
+            "",
+            ":matar",
+            "taskkill /f /im ClassroomServer.exe > nul 2>&1",
+            "ping -n 4 127.0.0.1 > nul",
+            "exit /b 0",
+            "",
+            ":instalar",
+            "set n=0",
+            ":copiar",
+            "call :matar",
+            $"copy /y \"%ORIGEM%\\ClassroomServer.exe\" {Q(targetDir, "ClassroomServer.exe")} && goto copiado",
+            "set /a n+=1",
+            "if %n% geq 10 exit /b 1",
+            "goto copiar",
+            ":copiado",
+            $"xcopy /e /y /i \"%ORIGEM%\\wwwroot\" {Q(targetDir, "wwwroot")}",
+            "exit /b 0",
+            "",
+        });
+    }
+
+    /// <summary>Agenda uma tarefa única (SYSTEM) que para o serviço, troca o exe e a consola web, e volta a arrancar.</summary>
+    private void ScheduleSwap(string newDir, string targetDir)
+    {
+        var dir = Path.GetDirectoryName(StateFile)!;
+        var cmd = Path.Combine(dir, "trocar.cmd");
+        File.WriteAllText(cmd, SwapScript(newDir, targetDir, dir));
         // corre daqui a 1 minuto, como SYSTEM, independente deste processo
         var when = DateTime.Now.AddMinutes(1).ToString("HH:mm");
         Run("schtasks.exe", $"/create /tn SalaVivaUpdate /ru SYSTEM /sc once /st {when} /tr \"cmd /c \\\"{cmd}\\\"\" /f");

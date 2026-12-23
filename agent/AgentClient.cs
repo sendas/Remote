@@ -18,6 +18,12 @@ internal sealed class AgentClient
     private readonly AgentConfig _cfg;
     private readonly Func<string> _currentUser;
     private WebSocket? _ws;
+    private volatile bool _welcomed;
+    private Action? _onWelcome;
+    /// <summary>Atualização do agente a chegar pela própria ligação (PCs que não chegam à partilha do servidor).</summary>
+    private MemoryStream? _package;
+    private const int MaxPackage = 64 * 1024 * 1024;
+    public event Action<byte[], string>? PackageReceived;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
 
     public event Action<JsonNode>? Command;
@@ -57,6 +63,7 @@ internal sealed class AgentClient
             var url = _cfg.ServerUrls[idx % _cfg.ServerUrls.Count];
             idx++;
             NamedPipeClientStream? pipe = null;
+            _welcomed = false;
             try
             {
                 WebSocket ws;
@@ -135,11 +142,16 @@ internal sealed class AgentClient
                     os = Environment.OSVersion.VersionString,
                     version = typeof(AgentClient).Assembly.GetName().Version?.ToString(3) ?? "",
                 });
-                Log.Write("Ligado a " + url);
-                delay = 2000;
-                idx--; // na próxima falha, volta a tentar primeiro este endereço
-                ConnectionChanged?.Invoke(true);
-                await ReceiveLoop(ws);
+                // só conta como ligado quando o servidor responde: um reencaminhador pode aceitar a ligação
+                // com o servidor parado, e com a chave errada o servidor fecha logo a seguir ao "hello"
+                _onWelcome = () =>
+                {
+                    Log.Write("Ligado a " + url);
+                    ConnectionChanged?.Invoke(true);
+                };
+                using (var limit = new System.Threading.Timer(_ => { if (!_welcomed) try { ws.Abort(); } catch { } }, null, 20000, Timeout.Infinite))
+                    await ReceiveLoop(ws);
+                if (!_welcomed) throw new IOException("o servidor não respondeu (servidor parado ou chave errada)");
             }
             catch (Exception ex)
             {
@@ -147,11 +159,20 @@ internal sealed class AgentClient
             }
             finally
             {
-                if (_ws != null) ConnectionChanged?.Invoke(false);
+                if (_welcomed)
+                {
+                    delay = 2000;
+                    idx--; // volta a tentar primeiro o endereço que funcionou
+                }
+                if (_welcomed) ConnectionChanged?.Invoke(false); // só conta o fim de uma ligação que existiu (o failsafe mede o tempo desde aí)
                 _ws = null;
+                _package = null;
                 FullFps = 0;
                 try { pipe?.Dispose(); } catch { }
             }
+            // endereços por experimentar nesta volta: tenta já o seguinte (os PCs que só chegam ao servidor pelo
+            // reencaminhador, o último da lista, ligam-se mais depressa); a espera cresce só de volta para volta
+            if (!_welcomed && idx % _cfg.ServerUrls.Count != 0) { await Task.Delay(300); continue; }
             await Task.Delay(delay + Compat.RandomNext(1000)); // jitter: 30 PCs não reconectam todos ao mesmo tempo
             delay = Math.Min(delay * 2, 30000);
         }
@@ -179,6 +200,11 @@ internal sealed class AgentClient
                     { var all = ms.ToArray(); var f = new byte[all.Length - 1]; Buffer.BlockCopy(all, 1, f, 0, f.Length); ShareFrame?.Invoke(f); }
                 else if (ms.Length > 17 && ms.GetBuffer()[0] == 0x20)
                     { var all = ms.ToArray(); var f = new byte[all.Length - 1]; Buffer.BlockCopy(all, 1, f, 0, f.Length); FileChunk?.Invoke(f); }
+                else if (ms.Length > 1 && ms.GetBuffer()[0] == 0x22 && _package != null)
+                {
+                    if (_package.Length + ms.Length > MaxPackage) _package = null;
+                    else _package.Write(ms.GetBuffer(), 1, (int)ms.Length - 1);
+                }
                 continue;
             }
 
@@ -190,6 +216,7 @@ internal sealed class AgentClient
             switch (n["type"]?.GetValue<string>())
             {
                 case "welcome":
+                    if (!_welcomed) { _welcomed = true; _onWelcome?.Invoke(); }
                     ThumbIntervalMs = CompatMath.Clamp(n["thumbIntervalMs"]?.GetValue<int>() ?? 2000, 500, 60000);
                     ThumbWidth = CompatMath.Clamp(n["thumbWidth"]?.GetValue<int>() ?? 360, 160, 800);
                     FailsafeUnlockMinutes = CompatMath.Clamp(n["failsafeUnlockMinutes"]?.GetValue<int>() ?? 10, 1, 1440);
@@ -216,6 +243,14 @@ internal sealed class AgentClient
                 case "fileEnd":
                     var done = Classroom.FileEnd(n["id"]?.GetValue<string>() ?? "");
                     if (done != null) Command?.Invoke(new System.Text.Json.Nodes.JsonObject { ["type"] = "fileReceived", ["path"] = done });
+                    break;
+                case "packageStart":
+                    _package = new MemoryStream();
+                    break;
+                case "packageEnd":
+                    var pkg = _package;
+                    _package = null;
+                    if (pkg != null) PackageReceived?.Invoke(pkg.ToArray(), n["sha"]?.GetValue<string>() ?? "");
                     break;
                 default:
                     Command?.Invoke(n);

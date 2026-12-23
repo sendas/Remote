@@ -102,7 +102,58 @@ public sealed partial class Hub
         }
         if (!outdated) return;
         var path = $"\\\\{Environment.MachineName}\\{_cfg.DeployShare}\\leve\\ClassroomAgent.exe";
-        a.SendJson(new { type = "selfUpdate", path });
+        a.SendJson(new { type = "selfUpdate", path, direct = true });
+    }
+
+    private (string Sha, string ZipSha, List<byte[]> Chunks)? _package;
+    private readonly object _packageGate = new();
+
+    /// <summary>
+    /// Envia o agente novo pela própria ligação, a um PC que não chega à partilha de instalação
+    /// (ex.: os que só se ligam pelo reencaminhador). Só a pedido do PC e só se estiver desatualizado.
+    /// </summary>
+    private void SendPackage(AgentConnection a)
+    {
+        if (!a.Outdated || a.PackageSent) return;
+        a.PackageSent = true; // uma vez por ligação
+        (string Sha, string ZipSha, List<byte[]> Chunks) pkg;
+        lock (_packageGate)
+        {
+            var sha = ShareAgentSha();
+            if (sha.Length == 0) return;
+            if (_package?.Sha != sha)
+            {
+                using var ms = new MemoryStream();
+                using (var z = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true))
+                {
+                    void Add(string file, string name)
+                    {
+                        using var from = File.OpenRead(file);
+                        using var to = z.CreateEntry(name).Open();
+                        from.CopyTo(to);
+                    }
+                    foreach (var f in Directory.GetFiles(Path.Combine(_cfg.DeployDir, "leve"))) Add(f, "leve/" + Path.GetFileName(f));
+                    Add(Path.Combine(_cfg.DeployDir, "instalar.json"), "instalar.json");
+                }
+                var zip = ms.ToArray();
+                const int part = 128 * 1024;
+                var chunks = new List<byte[]>();
+                for (var i = 0; i < zip.Length; i += part)
+                {
+                    var n = Math.Min(part, zip.Length - i);
+                    var c = new byte[n + 1];
+                    c[0] = PackageChunk;
+                    Buffer.BlockCopy(zip, i, c, 1, n);
+                    chunks.Add(c);
+                }
+                _package = (sha, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(zip)), chunks);
+            }
+            pkg = _package.Value;
+        }
+        a.SendJson(new { type = "packageStart" });
+        foreach (var c in pkg.Chunks) a.SendOrdered(c);
+        a.SendJson(new { type = "packageEnd", sha = pkg.ZipSha });
+        _log.LogInformation("Atualização enviada pela ligação a {Id}", a.Id);
     }
 
     public (int Total, int Outdated) AgentVersions()
@@ -121,6 +172,18 @@ public sealed partial class Hub
             {
                 a.Locked = false;
                 a.SendJson(new { type = "unlock", text = (string?)null });
+                BroadcastToTeachers(a, new { type = "agentUpdate", agent = a.Describe() });
+            }
+        }
+        catch { }
+        try
+        {
+            // "Sem Internet" esquecido de um dia anterior
+            var ids = _state.TakeStaleNoInternet();
+            foreach (var a in SnapshotAgents().Where(a => ids.Contains(a.Id, StringComparer.OrdinalIgnoreCase)))
+            {
+                a.NoInternet = false;
+                a.SendJson(new { type = "internet", on = true });
                 BroadcastToTeachers(a, new { type = "agentUpdate", agent = a.Describe() });
             }
         }
@@ -490,7 +553,10 @@ public sealed partial class Hub
                 a.HiddenNow = ShouldHide(a);
                 if (a.HiddenNow && !wasHidden)
                 {
-                    // passou a ser um professor a usar o PC partilhado: desaparece já de todas as consolas
+                    // passou a ser um professor a usar o PC partilhado: desaparece já de todas as consolas,
+                    // deixa de ser mostrado à turma e a última imagem não fica guardada
+                    StopDemo(a);
+                    a.LastThumbPacket = null;
                     List<TeacherConnection> all;
                     lock (_gate) all = _teachers.Values.ToList();
                     foreach (var t in all)
@@ -537,6 +603,9 @@ public sealed partial class Hub
                 });
                 break;
             case "pong":
+                break;
+            case "needPackage":
+                SendPackage(a);
                 break;
             case "unlocked":
                 _state.SetLock(a.Id, null);

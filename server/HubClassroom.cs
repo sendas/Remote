@@ -11,7 +11,7 @@ namespace ClassroomServer;
 /// </summary>
 public sealed partial class Hub
 {
-    public const byte FileChunk = 0x20, CollectChunk = 0x21;
+    public const byte FileChunk = 0x20, CollectChunk = 0x21, PackageChunk = 0x22;
     private const int ChunkSize = 256 * 1024;
     public const long MaxFileBytes = 100L * 1024 * 1024;
 
@@ -58,7 +58,7 @@ public sealed partial class Hub
                     if (name.Length == 0) name = $"{P("givenname")} {P("sn")}".Trim();
                 }
             }
-            catch { }
+            catch { return ""; } // AD indisponível agora: não memoriza, tenta de novo na próxima vez
         }
         _names[account] = name;
         return name;
