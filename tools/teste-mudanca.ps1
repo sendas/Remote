@@ -74,6 +74,5 @@ CriarTarefaPartilha $Eu "\\$Eu\SvTeste$" $b
 Confirma (PastasIguais $a $b 60) 'partilha: a tarefa copia'
 Confirma ((Get-Content "$b\instalar.cmd") -eq 'velho' -and -not (Test-Path "$b\relatorios")) 'partilha: instalar.cmd e relatórios ficam de fora'
 ApagarTarefaPartilha $Eu; ApagarTarefaPartilha $Eu
-schtasks.exe /query /tn $TarefaPartilha 2>$null | Out-Null
-Confirma ($LASTEXITCODE -ne 0) 'partilha: tarefa apagada'
+Confirma (-not (Get-ScheduledTask -TaskName $TarefaPartilha -ErrorAction SilentlyContinue)) 'partilha: tarefa apagada'
 Write-Host 'Tudo certo.' -ForegroundColor Green
