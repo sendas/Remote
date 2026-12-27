@@ -1,0 +1,21 @@
+name: Testar mudança de servidor
+
+# só testa o script; não compila nem publica versão nova
+on:
+  push:
+    paths:
+      - "deploy/mudar-servidor.ps1"
+      - "tools/teste-mudanca.ps1"
+      - ".github/workflows/testar-mudanca.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  testar:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: ./tools/teste-mudanca.ps1

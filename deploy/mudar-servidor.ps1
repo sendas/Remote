@@ -1,0 +1,303 @@
+﻿#Requires -RunAsAdministrator
+<#
+  Muda a SalaViva do ESEQ-SERVER para este servidor (SERVIDOR-PN). Corre SEMPRE no servidor NOVO,
+  em PowerShell como administrador do domínio.
+
+    .\mudar-servidor.ps1            # só verifica, não altera nada
+    .\mudar-servidor.ps1 -Mudar     # faz a mudança (se algo falhar, volta sozinho ao servidor antigo)
+    .\mudar-servidor.ps1 -Gpo       # depois de testar: a instalação automática passa a vir deste servidor
+    .\mudar-servidor.ps1 -Voltar    # desfaz tudo e volta ao servidor antigo
+
+  Mantêm-se utilizadores, palavras-passe, salas, chave e certificado. O servidor antigo fica só a
+  reencaminhar, para os PCs já instalados continuarem a funcionar sem reinstalar. Nada é apagado lá.
+#>
+param(
+    [switch]$Mudar,
+    [switch]$Gpo,
+    [switch]$Voltar,
+    [string]$Antigo = 'ESEQ-SERVER',
+    [string]$Relay = 'ebvg-server01',
+    [string]$Ip = '10.136.126.250',
+    [int]$Porta = 0,                       # 0 = a mesma de agora; se estiver ocupada, 8444
+    [string]$NomeGpo = 'Sala de Aula - Agente',
+    [switch]$SoFuncoes                     # para os testes automáticos
+)
+$ErrorActionPreference = 'Stop'
+$Dir = 'C:\ClassroomServer'; $Deploy = 'C:\Deploy\SalaDeAula'; $Svc = 'ClassroomServer'; $RelaySvc = 'SalaVivaRelay'
+$RelayExe = 'C:\SalaVivaRelay\ClassroomServer.exe'
+$Eu = $env:COMPUTERNAME
+
+function Passo($t) { Write-Host ">> $t" -ForegroundColor Cyan }
+function Certo($t) { Write-Host "   OK      $t" -ForegroundColor Green }
+function Aviso($t) { Write-Host "   AVISO   $t" -ForegroundColor Yellow }
+function Erro($t) { Write-Host "   ERRO    $t" -ForegroundColor Red }
+
+function ScExe { # sc.exe sem parar o script quando o serviço não existe
+    $ErrorActionPreference = 'Continue'
+    (& sc.exe @args 2>&1 | ForEach-Object { "$_" }) -join "`n"
+}
+function Estado($pc, $s) {
+    $o = ScExe "\\$pc" query $s
+    if ($o -match '1060') { return 'NAO_EXISTE' }
+    if ($o -match ':\s+\d+\s+(RUNNING|STOPPED|START_PENDING|STOP_PENDING)') { return $Matches[1] }
+    return 'DESCONHECIDO'
+}
+function Parar($pc, $s) {
+    if ((Estado $pc $s) -eq 'NAO_EXISTE') { return }
+    ScExe "\\$pc" stop $s | Out-Null
+    foreach ($i in 1..40) { if ((Estado $pc $s) -eq 'STOPPED') { return }; Start-Sleep 1 }
+    # preso a parar: terminar só o processo deste serviço
+    $id = if ((ScExe "\\$pc" queryex $s) -match 'PID\s+:\s+(\d+)') { [int]$Matches[1] } else { 0 }
+    if ($id -gt 0) { $ErrorActionPreference = 'Continue'; & taskkill.exe /s $pc /f /pid $id 2>&1 | Out-Null; Start-Sleep 3 }
+    if ((Estado $pc $s) -ne 'STOPPED') { throw "O serviço $s em $pc não parou." }
+}
+function Arrancar($pc, $s) {
+    if ((Estado $pc $s) -ne 'RUNNING') { ScExe "\\$pc" start $s | Out-Null }
+    foreach ($i in 1..60) { if ((Estado $pc $s) -eq 'RUNNING') { return }; Start-Sleep 1 }
+    throw "O serviço $s em $pc não arrancou."
+}
+function Copiar($de, $para) {
+    $ErrorActionPreference = 'Continue'
+    & robocopy.exe $de $para /E /R:3 /W:2 /NFL /NDL /NJH /NJS /NP @args | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "A cópia de $de falhou (robocopy $LASTEXITCODE)." }
+}
+function PortaAberta($h, $p) {
+    $c = New-Object Net.Sockets.TcpClient
+    try { $a = $c.BeginConnect($h, $p, $null, $null); return ($a.AsyncWaitHandle.WaitOne(3000) -and $c.Connected) }
+    catch { return $false } finally { $c.Close() }
+}
+# Pergunta "estás aí?" (ping WebSocket) pelo pipe; só responde um servidor SalaViva verdadeiro, mesmo através de um reencaminhador.
+function Responde($h, $segundos = 45) {
+    $fim = (Get-Date).AddSeconds($segundos)
+    do {
+        $p = New-Object IO.Pipes.NamedPipeClientStream($h, 'SalaDeAula', [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
+        try {
+            $p.Connect(5000)
+            $p.Write([byte[]](0x89, 0x80, 1, 2, 3, 4), 0, 6); $p.Flush()
+            $b = New-Object byte[] 2
+            $r = $p.BeginRead($b, 0, 2, $null, $null)
+            if ($r.AsyncWaitHandle.WaitOne(12000) -and $p.EndRead($r) -gt 0 -and $b[0] -eq 0x8A) { return $true }
+        }
+        catch { } finally { $p.Dispose() }
+        Start-Sleep 2
+    } while ((Get-Date) -lt $fim)
+    return $false
+}
+function Reencaminhar($pc, $destino) { # serviço SalaVivaRelay em $pc -> $destino
+    $bin = "$RelayExe relay $destino"
+    if ((Estado $pc $RelaySvc) -eq 'NAO_EXISTE') {
+        ScExe "\\$pc" create $RelaySvc binPath= $bin start= auto DisplayName= 'SalaViva - reencaminhador' | Out-Null
+    } else {
+        Parar $pc $RelaySvc
+        ScExe "\\$pc" config $RelaySvc binPath= $bin start= auto | Out-Null
+    }
+    if ((ScExe "\\$pc" qc $RelaySvc) -notmatch [regex]::Escape($bin)) { throw "Não consegui configurar o reencaminhador em $pc." }
+    ScExe "\\$pc" failure $RelaySvc reset= 86400 actions= restart/5000/restart/5000/restart/30000 | Out-Null
+    Arrancar $pc $RelaySvc
+}
+function PortaOcupada($p) { [bool](Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue) }
+
+function InstalarAqui($origem, $porta) { # copia dados do servidor antigo (já parado) e arranca o serviço aqui
+    $data = "$Dir\data"
+    New-Item $data -ItemType Directory -Force | Out-Null
+    & icacls.exe $data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+    Copiar "$origem\data" $data /XD "$origem\data\update"
+    $f = "$data\classroom-server.json"
+    $t = [IO.File]::ReadAllText($f)
+    [IO.File]::WriteAllText($f, ([regex]'"Port"\s*:\s*\d+').Replace($t, "`"Port`": $porta", 1))
+    $exe = "$Dir\ClassroomServer.exe"
+    if (-not (Get-Service $Svc -ErrorAction SilentlyContinue)) {
+        New-Service -Name $Svc -BinaryPathName "`"$exe`"" -DisplayName 'Sala de Aula - Servidor' -StartupType Automatic | Out-Null
+    } else { Set-Service $Svc -StartupType Automatic }
+    ScExe failure $Svc reset= 86400 actions= restart/5000/restart/5000/restart/30000 | Out-Null
+    $regra = 'Sala de Aula (servidor)'
+    $ErrorActionPreference = 'Continue'
+    & netsh.exe advfirewall firewall delete rule name="$regra" | Out-Null
+    & netsh.exe advfirewall firewall add rule name="$regra" dir=in action=allow protocol=TCP localport=$porta remoteip=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16 | Out-Null
+    $ErrorActionPreference = 'Stop'
+    Arrancar $Eu $Svc
+    foreach ($i in 1..60) { if (PortaAberta '127.0.0.1' $porta) { return }; Start-Sleep 1 }
+    throw "O servidor não abriu a porta $porta."
+}
+function Enderecos($json, $porta) { # endereços que os PCs passam a usar
+    $n = [IO.File]::ReadAllText($json).TrimStart([char]0xFEFF) | ConvertFrom-Json
+    $n.ServerUrls = @("pipe://$Eu/SalaDeAula", "wss://${Ip}:$porta/ws/agent", "pipe://$Relay/SalaDeAula")
+    [IO.File]::WriteAllText($json, ($n | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+}
+function Partilhar {
+    $dn = [string](([ADSI]'LDAP://RootDSE').defaultNamingContext)
+    $dom = (New-Object Security.Principal.SecurityIdentifier(([ADSI]"LDAP://$dn").objectSid[0], 0)).Value
+    & icacls.exe $Deploy /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "*$dom-512:(OI)(CI)F" "*$dom-515:(OI)(CI)RX" | Out-Null
+    if (-not (Get-SmbShare 'SalaDeAula$' -ErrorAction SilentlyContinue)) {
+        $nome = { param($s) (New-Object Security.Principal.SecurityIdentifier $s).Translate([Security.Principal.NTAccount]).Value }
+        New-SmbShare 'SalaDeAula$' -Path $Deploy -ReadAccess (& $nome 'S-1-1-0') -FullAccess (& $nome 'S-1-5-32-544') | Out-Null
+    }
+}
+function TrocarNoFicheiro($f, $de, $para, $enc) {
+    $t = [IO.File]::ReadAllText($f, $enc)
+    $n = [regex]::Replace($t, [regex]::Escape("\\$de\"), "\\$para\", 'IgnoreCase')
+    $n = [regex]::Replace($n, 'changed="[^"]*"', ('changed="{0:yyyy-MM-dd HH:mm:ss}"' -f (Get-Date)))
+    if ($n -eq $t) { return $false }
+    [IO.File]::WriteAllText($f, $n, $enc); return $true
+}
+function MudarGpo($de, $para) {
+    $dn = [string](([ADSI]'LDAP://RootDSE').defaultNamingContext)
+    $dominio = (Get-WmiObject Win32_ComputerSystem).Domain
+    $r = (New-Object DirectoryServices.DirectorySearcher([ADSI]"LDAP://CN=Policies,CN=System,$dn", "(&(objectClass=groupPolicyContainer)(displayName=$NomeGpo))")).FindOne()
+    if (-not $r) { throw "Não encontro a GPO '$NomeGpo'." }
+    $ad = $r.GetDirectoryEntry()
+    $pol = "\\$dominio\SYSVOL\$dominio\Policies\$([string]$ad.Properties['cn'][0])"
+    $copia = "$Dir\data\gpo-antes-{0:yyyyMMdd-HHmmss}" -f (Get-Date)
+    Copiar $pol $copia
+    $mudou = $false
+    $ini = "$pol\Machine\Scripts\scripts.ini"; $xml = "$pol\Machine\Preferences\ScheduledTasks\ScheduledTasks.xml"
+    foreach ($x in @(@($ini, [Text.Encoding]::Unicode), @($xml, (New-Object Text.UTF8Encoding $false)))) {
+        if ((Test-Path $x[0]) -and [IO.File]::ReadAllText($x[0], $x[1]) -match [regex]::Escape("\\$de\")) {
+            if (TrocarNoFicheiro $x[0] $de $para $x[1]) { $mudou = $true }
+        }
+    }
+    if (-not $mudou) { Certo "A GPO não aponta para $de; nada a mudar."; return }
+    $v = [int]$ad.Properties['versionNumber'][0] + 1
+    $ad.Put('versionNumber', $v); $ad.SetInfo()
+    (Get-Content "$pol\GPT.INI") -replace '^Version=\d+', "Version=$v" | Set-Content "$pol\GPT.INI" -Encoding ASCII
+    Certo "GPO aponta para \\$para (cópia da anterior em $copia)"
+}
+
+function Verificar { # devolve a porta a usar; termina se houver um impedimento
+    $falhas = 0
+    Passo "Verificações em $Eu (não altera nada)"
+    $cs = Get-WmiObject Win32_ComputerSystem; $os = Get-WmiObject Win32_OperatingSystem
+    Write-Host "   $($os.Caption), domínio $($cs.Domain), $([math]::Round((Get-PSDrive C).Free / 1GB)) GB livres"
+    if ($Eu -ieq $Antigo -or $Eu -ieq $Relay) { throw "Estás no $Eu. Corre isto no servidor NOVO (SERVIDOR-PN)." }
+    if (@(Get-WmiObject Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' | ForEach-Object { $_.IPAddress }) -contains $Ip) { Certo "Endereço $Ip" }
+    else { Erro "Este servidor não tem o endereço $Ip"; $falhas++ }
+    if ((Get-PSDrive C).Free -lt 3GB) { Erro 'Menos de 3 GB livres no disco C:'; $falhas++ }
+
+    foreach ($pc in $Antigo, $Relay) {
+        if (Test-Path "\\$pc\C$\Windows") { Certo "Acesso de administrador a $pc" }
+        else { Erro "Sem acesso a \\$pc\C$ (entra com uma conta de administrador do domínio)"; $falhas++ }
+    }
+    $p = 8443
+    $j = "\\$Antigo\C$\ClassroomServer\data\classroom-server.json"
+    if (Test-Path $j) {
+        $c = [IO.File]::ReadAllText($j) | ConvertFrom-Json
+        $p = [int]$c.Port
+        Certo "SalaViva encontrada no $Antigo ($(@($c.Teachers).Count) utilizadores)"
+        if ($c.CertificatePath) { Erro "Usa um certificado próprio ($($c.CertificatePath)), que é preciso copiar à mão"; $falhas++ }
+    } else { Erro "Não encontro a SalaViva no $Antigo"; $falhas++ }
+    if (Test-Path "\\$Antigo\C$\Deploy\SalaDeAula\instalar.json") { Certo 'Pasta de instalação encontrada' }
+    else { Erro "Não encontro C:\Deploy\SalaDeAula\instalar.json no $Antigo"; $falhas++ }
+    Write-Host "   Serviços: $Antigo $Svc=$(Estado $Antigo $Svc) | $Relay $RelaySvc=$(Estado $Relay $RelaySvc) | $Eu $Svc=$(Estado $Eu $Svc)"
+    if ((Estado $Relay $RelaySvc) -eq 'NAO_EXISTE') { Erro "O reencaminhador não existe no $Relay"; $falhas++ }
+
+    if ($Porta) { $p = $Porta }
+    if ((Estado $Eu $Svc) -ne 'RUNNING' -and (PortaOcupada $p)) {
+        $q = (Get-NetTCPConnection -LocalPort $p -State Listen | Select-Object -First 1).OwningProcess
+        Aviso "A porta $p já é usada por '$((Get-Process -Id $q -ErrorAction SilentlyContinue).ProcessName)'"
+        if (-not $Porta) { $p = 8444 }
+        if (PortaOcupada $p) { Erro "A porta $p também está ocupada (escolhe outra com -Porta)"; $falhas++ }
+    }
+    Certo "Porta da consola: $p"
+
+    # os dois reencaminhadores têm de chegar a este servidor pela 445
+    foreach ($pc in $Antigo, $Relay) {
+        try {
+            $ok = Invoke-Command -ComputerName $pc -ArgumentList $Ip -ErrorAction Stop -ScriptBlock {
+                param($h) $c = New-Object Net.Sockets.TcpClient
+                try { $a = $c.BeginConnect($h, 445, $null, $null); $a.AsyncWaitHandle.WaitOne(3000) -and $c.Connected } catch { $false } finally { $c.Close() }
+            }
+            if ($ok) { Certo "$pc chega a este servidor pela porta 445" } else { Erro "$pc NÃO chega a este servidor pela porta 445"; $falhas++ }
+        } catch { Aviso "Não consegui testar a porta 445 a partir do $pc (é confirmado durante a mudança)" }
+    }
+
+    $iis = Get-Service W3SVC -ErrorAction SilentlyContinue
+    if ($iis -and $iis.Status -eq 'Running') { Aviso 'O IIS está LIGADO neste servidor (era por aí que vinham os ataques)' }
+    else { Certo 'IIS desligado ou não instalado' }
+    $kb = @(Get-HotFix | Where-Object { $_.InstalledOn -ge [datetime]'2026-12-08' })
+    if ($kb.Count) { Certo "Atualizações desde 8/12/2026: $(($kb | ForEach-Object { $_.HotFixID }) -join ', ')" }
+    else { Aviso 'Nenhuma atualização do Windows instalada desde 8/12/2026' }
+
+    Write-Host ''
+    if ($falhas) { throw "$falhas problema(s) a resolver antes de mudar. Nada foi alterado." }
+    Write-Host 'Tudo pronto para mudar.' -ForegroundColor Green
+    return $p
+}
+
+function VoltarAtras {
+    $mal = 0
+    $passos = @(
+        @("Parar a SalaViva em $Eu", { if ((Estado $Eu $Svc) -ne 'NAO_EXISTE') { Parar $Eu $Svc; ScExe config $Svc start= disabled | Out-Null } }),
+        @("Parar o reencaminhador do $Antigo", { if ((Estado $Antigo $RelaySvc) -ne 'NAO_EXISTE') { Parar $Antigo $RelaySvc; ScExe "\\$Antigo" config $RelaySvc start= disabled | Out-Null } }),
+        @("Ligar a SalaViva no $Antigo", { ScExe "\\$Antigo" config $Svc start= auto | Out-Null; Arrancar $Antigo $Svc }),
+        @("$Relay volta a apontar para $Antigo", { Reencaminhar $Relay $Antigo }),
+        @("GPO volta a apontar para $Antigo", { MudarGpo $Eu $Antigo })
+    )
+    foreach ($x in $passos) { Passo $x[0]; try { & $x[1] } catch { Erro $_.Exception.Message; $mal++ } }
+    if ((Responde $Antigo) -and -not $mal) { Write-Host "=== De volta ao $Antigo ===" -ForegroundColor Green }
+    else { Write-Host "=== ATENÇÃO: houve erros a voltar. Copia este texto todo e envia-o. ===" -ForegroundColor Red }
+}
+
+if ($SoFuncoes) { return }
+
+if ($Voltar) {
+    Write-Host "Volta a SalaViva para o $Antigo. O que foi mudado na consola depois da mudança (utilizadores, salas) não passa para lá." -ForegroundColor Yellow
+    if ((Read-Host 'Escreve VOLTAR para continuar') -cne 'VOLTAR') { return }
+    VoltarAtras; return
+}
+if ($Gpo) {
+    if (-not (Responde $Eu 10)) { throw "A SalaViva não está a correr em $Eu. Faz primeiro -Mudar." }
+    Passo 'Instalação automática (GPO)'
+    MudarGpo $Antigo $Eu
+    Write-Host 'Os PCs passam a usar este servidor no próximo arranque ou em cerca de 90 minutos.' -ForegroundColor Green
+    return
+}
+
+$porta = Verificar
+if (-not $Mudar) { Write-Host 'Para mudar: corre o mesmo comando com -Mudar no fim.'; return }
+
+Write-Host ''
+Write-Host "Vai parar a SalaViva no $Antigo e ligá-la em $Eu. As consolas e os PCs ficam sem ligação alguns minutos." -ForegroundColor Yellow
+if ((Read-Host 'Escreve MUDAR para continuar') -cne 'MUDAR') { Write-Host 'Nada foi alterado.'; return }
+
+$origem = "\\$Antigo\C$\ClassroomServer"
+$comecou = $false
+try {
+    if ((Estado $Eu $Svc) -ne 'NAO_EXISTE') { Parar $Eu $Svc }
+    if (Test-Path $Dir) {
+        $guardar = "$Dir-antes-{0:yyyyMMdd-HHmmss}" -f (Get-Date)
+        Passo "Já existia $Dir; fica guardada em $guardar"
+        Move-Item $Dir $guardar
+    }
+    Passo 'A copiar o programa e a pasta de instalação'
+    Copiar $origem $Dir /XD "$origem\data"
+    Copiar "\\$Antigo\C$\Deploy\SalaDeAula" $Deploy
+    Enderecos "$Deploy\instalar.json" $porta
+    Partilhar
+    New-Item "\\$Antigo\C$\SalaVivaRelay" -ItemType Directory -Force | Out-Null
+    Copy-Item "$origem\ClassroomServer.exe" "\\$Antigo\C$\SalaVivaRelay\ClassroomServer.exe" -Force
+
+    $comecou = $true
+    Passo "A parar a SalaViva no $Antigo"
+    Parar $Antigo $Svc
+    ScExe "\\$Antigo" config $Svc start= disabled | Out-Null
+    Passo "A copiar os dados e a ligar a SalaViva em $Eu"
+    InstalarAqui $origem $porta
+    if (-not (Responde $Eu)) { throw "A SalaViva não responde em $Eu." }
+    Certo "SalaViva a responder em $Eu"
+    foreach ($pc in $Antigo, $Relay) {
+        Passo "$pc passa a reencaminhar para $Eu"
+        Reencaminhar $pc $Eu
+        if (-not (Responde $pc)) { throw "O caminho por $pc não chega a $Eu (porta 445 fechada?)." }
+        Certo "Caminho por $pc a funcionar"
+    }
+}
+catch {
+    Erro $_.Exception.Message
+    if ($comecou) { Write-Host "A voltar ao $Antigo..." -ForegroundColor Yellow; VoltarAtras } else { Write-Host "O $Antigo não foi alterado." }
+    return
+}
+Write-Host ''
+Write-Host '=== Mudança feita ===' -ForegroundColor Green
+Write-Host "Consola nova : https://${Ip}:$porta/"
+Write-Host 'Utilizadores e palavras-passe são os mesmos.'
+Write-Host 'Depois de testar com PCs: corre com -Gpo. Se algo correr mal: corre com -Voltar.'

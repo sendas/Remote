@@ -1,0 +1,51 @@
+﻿# Testa as peças de deploy\mudar-servidor.ps1 num Windows de teste (só GitHub Actions), em Windows PowerShell 5.1.
+# A mesma máquina faz de servidor antigo e novo. Não cobre o que precisa de domínio: partilha, GPO e outros servidores.
+$ErrorActionPreference = 'Stop'
+if (-not $env:CI) { throw 'Só corre no GitHub Actions (variável CI).' }
+$root = Split-Path $PSScriptRoot; $T = "$env:RUNNER_TEMP\mud"
+New-Item $T -ItemType Directory -Force | Out-Null
+[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; $ProgressPreference = 'SilentlyContinue'
+Invoke-WebRequest https://github.com/sendas/Remote/releases/download/auto/SalaViva-Servidor.zip -OutFile "$T\s.zip" -UseBasicParsing
+Expand-Archive "$T\s.zip" "$T\antigo"
+. "$root\deploy\mudar-servidor.ps1" -SoFuncoes
+function Confirma($c, $t) { if (-not $c) { throw "FALHOU: $t" }; Write-Host "ok  $t" -ForegroundColor Green }
+
+$exe = "$T\antigo\ClassroomServer.exe"
+& $exe add-teacher teste palavra-passe-de-teste | Out-Null
+$pin = (& $exe show-pin | Select-Object -Last 1).Trim(); $chave = (& $exe show-key | Select-Object -Last 1).Trim()
+New-Item "$T\antigo\data\update" -ItemType Directory -Force | Out-Null; 'x' | Set-Content "$T\antigo\data\update\estado.json"
+
+Confirma ((Estado $Eu 'NaoHa') -eq 'NAO_EXISTE') 'serviço inexistente'
+Confirma (-not (Responde $Eu 1)) 'sem servidor não responde'
+
+$origem = "\\$Eu\" + "$T\antigo".Replace(':', '$')
+Copiar $origem $Dir /XD "$origem\data"
+Confirma ((Test-Path "$Dir\wwwroot\index.html") -and -not (Test-Path "$Dir\data")) 'programa copiado pela rede, sem dados'
+InstalarAqui $origem 8444
+Confirma (Responde $Eu 30) 'servidor responde pelo pipe'
+Confirma ((& "$Dir\ClassroomServer.exe" show-pin | Select-Object -Last 1).Trim() -eq $pin) 'mesmo certificado'
+Confirma ((& "$Dir\ClassroomServer.exe" show-key | Select-Object -Last 1).Trim() -eq $chave) 'mesma chave'
+Confirma ((& "$Dir\ClassroomServer.exe" list-teachers) -match 'teste') 'mesmos utilizadores'
+Confirma (-not ((Test-Path "$Dir\data\update\estado.json") -and (Get-Content "$Dir\data\update\estado.json") -eq 'x')) 'estado das atualizações não copiado'
+Confirma ((netsh advfirewall firewall show rule name="Sala de Aula (servidor)" | Out-String) -match '8444') 'firewall'
+Confirma (PortaOcupada 8444) 'deteta porta ocupada'
+
+Parar $Eu $Svc
+Confirma ((Estado $Eu $Svc) -eq 'STOPPED') 'parar'
+New-Item 'C:\SalaVivaRelay' -ItemType Directory -Force | Out-Null
+Copy-Item $exe $RelayExe
+Reencaminhar $Eu 'servidor-que-nao-existe'
+Confirma (-not (Responde $Eu 5)) 'reencaminhador sem destino não engana o teste'
+Reencaminhar $Eu $Eu
+Confirma ((ScExe "\\$Eu" qc $RelaySvc) -match "relay $Eu") 'reencaminhador muda de destino'
+Parar $Eu $RelaySvc
+
+'{"ServerUrls":["pipe://ESEQ-SERVER/SalaDeAula"],"EnrollmentKey":"k","CertificatePin":"p","Salas":["EBVG/Sala TIC1"],"InstalarTodos":false}' | Set-Content "$T\i.json" -Encoding UTF8
+Enderecos "$T\i.json" 8444
+$j = Get-Content "$T\i.json" -Raw | ConvertFrom-Json
+Confirma ($j.ServerUrls.Count -eq 3 -and $j.ServerUrls[1] -eq 'wss://10.136.126.250:8444/ws/agent' -and $j.EnrollmentKey -eq 'k' -and $j.Salas -is [array]) 'endereços novos no instalar.json'
+
+[IO.File]::WriteAllText("$T\scripts.ini", "`r`n[Startup]`r`n0CmdLine=\\eseq-server\SalaDeAula$\instalar.cmd`r`n", [Text.Encoding]::Unicode)
+Confirma (TrocarNoFicheiro "$T\scripts.ini" 'ESEQ-SERVER' 'SERVIDOR-PN' ([Text.Encoding]::Unicode)) 'GPO: trocar'
+Confirma ((Get-Content "$T\scripts.ini" -Encoding Unicode) -contains '0CmdLine=\\SERVIDOR-PN\SalaDeAula$\instalar.cmd') 'GPO: caminho novo'
+Write-Host 'Tudo certo.' -ForegroundColor Green

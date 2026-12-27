@@ -4,7 +4,7 @@ on:
   push:
     branches: ["**"]
     # só documentação: não gera versão nova (o servidor da escola não precisa de reiniciar)
-    paths-ignore: ["**.md"]
+    paths-ignore: ["**.md", "deploy/mudar-servidor.ps1", "tools/teste-mudanca.ps1", ".github/workflows/**"]
   workflow_dispatch:
 
 permissions:
