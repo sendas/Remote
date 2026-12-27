@@ -58,7 +58,7 @@ Confirma ($lista.Count -eq 1) 'e não é alterado'
 '{"ServerUrls":["pipe://ESEQ-SERVER/SalaDeAula"],"EnrollmentKey":"k","CertificatePin":"p","Salas":["EBVG/Sala TIC1"],"InstalarTodos":false}' | Set-Content "$T\i.json" -Encoding UTF8
 Enderecos "$T\i.json" 8444
 $j = Get-Content "$T\i.json" -Raw | ConvertFrom-Json
-Confirma ($j.ServerUrls.Count -eq 3 -and $j.ServerUrls[1] -eq 'wss://10.136.126.250:8444/ws/agent' -and $j.EnrollmentKey -eq 'k' -and $j.Salas -is [array]) 'endereços novos no instalar.json'
+Confirma ($j.ServerUrls.Count -eq 4 -and $j.ServerUrls[1] -eq 'wss://10.136.126.250:8444/ws/agent' -and $j.EnrollmentKey -eq 'k' -and $j.Salas -is [array]) 'endereços novos no instalar.json'
 
 [IO.File]::WriteAllText("$T\scripts.ini", "`r`n[Startup]`r`n0CmdLine=\\eseq-server\SalaDeAula$\instalar.cmd`r`n", [Text.Encoding]::Unicode)
 Confirma (TrocarNoFicheiro "$T\scripts.ini" 'ESEQ-SERVER' 'SERVIDOR-PN' ([Text.Encoding]::Unicode)) 'GPO: trocar'

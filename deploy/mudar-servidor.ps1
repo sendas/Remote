@@ -138,7 +138,7 @@ function InstalarAqui($origem, $porta) { # copia dados do servidor antigo (já p
 }
 function Enderecos($json, $porta) { # endereços que os PCs passam a usar
     $n = [IO.File]::ReadAllText($json).TrimStart([char]0xFEFF) | ConvertFrom-Json
-    $n.ServerUrls = @("pipe://$Eu/SalaDeAula", "wss://${Ip}:$porta/ws/agent", "pipe://$Relay/SalaDeAula")
+    $n.ServerUrls = @("pipe://$Eu/SalaDeAula", "wss://${Ip}:$porta/ws/agent", "pipe://$Relay/SalaDeAula", "pipe://$Antigo/SalaDeAula")
     [IO.File]::WriteAllText($json, ($n | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
 }
 function Partilhar {
