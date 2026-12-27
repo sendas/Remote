@@ -155,6 +155,10 @@ Tem de aparecer o processo e **True**. O endereço `pipe://ebvg-server01/SalaDeA
 (secção 3B) para o receberem. Para outra escola, o mesmo com o controlador de domínio dela
 (`deploy\instalar-reencaminhador.ps1 -Servidor NOME`).
 
+**Consola na Vasco da Gama.** Essa escola não chega ao SERVIDOR-PN (testado a 27/12/2026: portas 443, 445 e 8443
+fechadas). Depois de criada a passagem, os professores usam **https://10.114.80.251:8443/**: o ESEQ-SERVER passa a consola ao SERVIDOR-PN com
+`netsh interface portproxy` (ver as regras: `netsh interface portproxy show all`, no ESEQ-SERVER).
+
 ## 8. Resolução de problemas
 
 | Problema | O que fazer |

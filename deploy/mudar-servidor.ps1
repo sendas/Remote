@@ -247,6 +247,8 @@ function VoltarAtras {
     $passos = @(
         @("Parar a SalaViva em $Eu", { if ((Estado $Eu $Svc) -ne 'NAO_EXISTE') { Parar $Eu $Svc; ScExe config $Svc start= disabled | Out-Null } }),
         @("Parar o reencaminhador do $Antigo", { if ((Estado $Antigo $RelaySvc) -ne 'NAO_EXISTE') { Parar $Antigo $RelaySvc; ScExe "\\$Antigo" config $RelaySvc start= disabled | Out-Null } }),
+        # passagem da consola (netsh portproxy) criada depois da mudança: ocupava a porta da SalaViva antiga
+        @("Retirar a passagem da consola do $Antigo", { Invoke-WmiMethod -ComputerName $Antigo -Class Win32_Process -Name Create -ArgumentList 'netsh.exe interface portproxy delete v4tov4 listenaddress=10.114.80.251 listenport=8443' | Out-Null; Start-Sleep 5 }),
         @("Ligar a SalaViva no $Antigo", { ScExe "\\$Antigo" config $Svc start= auto | Out-Null; Arrancar $Antigo $Svc }),
         @("$Relay aponta para $Antigo", { if (RelayAcessivel) { Reencaminhar $Relay $Antigo } else { Aviso "Sem acesso ao ${Relay}: não alterado" } }),
         @("GPO volta a apontar para $Antigo", { MudarGpo $Eu $Antigo })
