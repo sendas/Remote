@@ -76,3 +76,4 @@ Confirma ((Get-Content "$b\instalar.cmd") -eq 'velho' -and -not (Test-Path "$b\r
 ApagarTarefaPartilha $Eu; ApagarTarefaPartilha $Eu
 Confirma (-not (Get-ScheduledTask -TaskName $TarefaPartilha -ErrorAction SilentlyContinue)) 'partilha: tarefa apagada'
 Write-Host 'Tudo certo.' -ForegroundColor Green
+exit 0   # senão fica o código do último schtasks
