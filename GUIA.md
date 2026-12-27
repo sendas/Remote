@@ -3,9 +3,11 @@
 *A sala inteira, num só ecrã.* — Agrupamento de Escolas Eça de Queirós
 (EB Vasco da Gama · ES Eça de Queirós · EB Parque das Nações)
 
-Situação atual: o servidor está no **ESEQ-SERVER** (`C:\ClassroomServer`), a consola em
-**https://10.210.118.246:8443/**, a partilha de instalação em `\\ESEQ-SERVER\SalaDeAula$` e a GPO
-**Sala de Aula - Agente** está ligada ao domínio. Para instalar do zero, vê o `README.md`.
+Situação atual (desde 27/12/2026): o servidor está no **SERVIDOR-PN** (`C:\ClassroomServer`) e a consola em
+**https://10.136.126.250:8443/**. O **ESEQ-SERVER** já não tem a consola: só reencaminha os PCs para o
+SERVIDOR-PN e **tem de ficar ligado** (o `ebvg-server01` também passa por ele). A GPO **Sala de Aula - Agente**
+continua a usar `\\ESEQ-SERVER\SalaDeAula$` até se correr `C:\mudar-servidor.ps1 -Gpo` no SERVIDOR-PN;
+depois disso a partilha é `\\SERVIDOR-PN\SalaDeAula$`. Para desfazer a mudança: o mesmo programa com `-Voltar`. Para instalar do zero, vê o `README.md`.
 
 Folha para o técnico que instala nos PCs: ver a secção 3 (é o mesmo conteúdo, resumido).
 
@@ -17,7 +19,7 @@ Folha para o técnico que instala nos PCs: ver a secção 3 (é o mesmo conteúd
 só se **nenhuma consola estiver aberta** (fecha o browser ao fim do dia). Ao mesmo tempo renova o agente na
 partilha, e cada PC ligado atualiza-se sozinho (⟳ no cartão, desaparece em 1–2 min).
 
-**Atualizar já** — no **ESEQ-SERVER** (confirma com `hostname`), PowerShell como administrador:
+**Atualizar já** — no **SERVIDOR-PN** (confirma com `hostname`), PowerShell como administrador:
 
 ```powershell
 cd C:\ClassroomServer
@@ -72,7 +74,7 @@ Se faltar o .NET (Windows 7 com SP1), instala-o sozinho primeiro (até 10 min).
 
 **B. À mão, PC a PC (técnico)** — 1–2 minutos por PC:
 1. PC ligado **por cabo à rede da escola** (na Wi-Fi minedu não chega ao servidor).
-2. Pasta **SalaViva** (pen com o *Pacote para pen USB*, ou copiada de `\\ESEQ-SERVER\SalaDeAula$` a partir
+2. Pasta **SalaViva** (pen com o *Pacote para pen USB*, ou copiada de `\\SERVIDOR-PN\SalaDeAula$` a partir
    de um PC que funcione: `instalar.json`, `instalar.cmd`, `Instalar-SalaViva.cmd`, pastas `leve` e `dotnet`).
 3. Duplo clique em **Instalar-SalaViva.cmd** (se fechar logo: botão direito → Executar como administrador)
    → credenciais de administrador do domínio.
@@ -128,10 +130,10 @@ No telemóvel a consola também funciona (a página desliza; um cartão por linh
 
 ## 7. Redes que não chegam ao servidor (switch das salas TIC, Wi-Fi minedu)
 
-Alguns PCs estão numa parte da rede que **não chega ao ESEQ-SERVER** (erros "O caminho da rede não foi
+Alguns PCs estão numa parte da rede que **não chega ao servidor** (erros "O caminho da rede não foi
 encontrado" / "O nome de rede especificado já não está disponível"), mas chegam ao controlador de domínio
-da sua escola. O **reencaminhador** no `ebvg-server01` recebe-os e passa a ligação ao ESEQ-SERVER
-(não abre portas novas, não guarda dados). Os agentes tentam-no sozinhos quando o caminho direto falha.
+da sua escola. O **reencaminhador** no `ebvg-server01` recebe-os e passa a ligação ao ESEQ-SERVER,
+que a passa ao SERVIDOR-PN (não abre portas novas, não guarda dados). Os agentes tentam-no sozinhos quando o caminho direto falha.
 
 Instalado no `ebvg-server01` (serviço **SalaVivaRelay**, `C:\SalaVivaRelay`). Para o atualizar/reinstalar,
 no ESEQ-SERVER:
@@ -157,7 +159,7 @@ Tem de aparecer o processo e **True**. O endereço `pipe://ebvg-server01/SalaDeA
 
 | Problema | O que fazer |
 |---|---|
-| A consola não abre | No ESEQ-SERVER: `Get-Service ClassroomServer` → Running; senão `Start-Service ClassroomServer` |
+| A consola não abre | No SERVIDOR-PN: `Get-Service ClassroomServer` → Running; senão `Start-Service ClassroomServer` |
 | "A sua ligação não é privada" / o Chrome não guarda a palavra-passe | Ecrã de entrada → 🔒 *Tirar o aviso…* → descarregar o certificado e confiar nele (Mac: Porta-chaves → Confiar sempre) |
 | Um PC não aparece | 👁 PCs da sala ou 🖥 O que os PCs disseram mostram o motivo |
 | "Sem sala: nenhum MAC…" | Instala com o assistente (escolhes a sala) ou ativa *Instalar em todos* |
@@ -166,7 +168,7 @@ Tem de aparecer o processo e **True**. O endereço `pipe://ebvg-server01/SalaDeA
 | PC com ⟳ que não desaparece | Diz qual; reinstala-o com o assistente |
 | Aparece a conta em vez do nome | A conta não tem "Nome a apresentar" no AD |
 | "Sem Internet" não corta | A escola usa proxy interno: o corte tem de ser feito no proxy/firewall |
-| Comandos no servidor errado | Começa sempre por `hostname`: tem de dizer **ESEQ-SERVER** |
+| Comandos no servidor errado | Começa sempre por `hostname`: tem de dizer o servidor indicado (a consola está no **SERVIDOR-PN**) |
 
 ## 9. Privacidade (RGPD)
 
