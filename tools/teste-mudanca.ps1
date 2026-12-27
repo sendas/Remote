@@ -63,4 +63,17 @@ Confirma ($j.ServerUrls.Count -eq 4 -and $j.ServerUrls[1] -eq 'wss://10.136.126.
 [IO.File]::WriteAllText("$T\scripts.ini", "`r`n[Startup]`r`n0CmdLine=\\eseq-server\SalaDeAula$\instalar.cmd`r`n", [Text.Encoding]::Unicode)
 Confirma (TrocarNoFicheiro "$T\scripts.ini" 'ESEQ-SERVER' 'SERVIDOR-PN' ([Text.Encoding]::Unicode)) 'GPO: trocar'
 Confirma ((Get-Content "$T\scripts.ini" -Encoding Unicode) -contains '0CmdLine=\\SERVIDOR-PN\SalaDeAula$\instalar.cmd') 'GPO: caminho novo'
+
+$a = "$T\nova"; $b = "$T\velha"
+New-Item "$a\leve", "$a\relatorios", $b -ItemType Directory -Force | Out-Null
+'novo' | Set-Content "$a\instalar.json"; 'exe' | Set-Content "$a\leve\ClassroomAgent.exe"; 'x' | Set-Content "$a\relatorios\pc.log"; 'novo' | Set-Content "$a\instalar.cmd"
+'velho' | Set-Content "$b\instalar.json"; 'velho' | Set-Content "$b\instalar.cmd"
+New-SmbShare 'SvTeste$' -Path $a -ReadAccess (New-Object Security.Principal.SecurityIdentifier 'S-1-1-0').Translate([Security.Principal.NTAccount]).Value | Out-Null
+Confirma (-not (PastasIguais $a $b 1)) 'partilha: deteta diferenças'
+CriarTarefaPartilha $Eu "\\$Eu\SvTeste$" $b
+Confirma (PastasIguais $a $b 60) 'partilha: a tarefa copia'
+Confirma ((Get-Content "$b\instalar.cmd") -eq 'velho' -and -not (Test-Path "$b\relatorios")) 'partilha: instalar.cmd e relatórios ficam de fora'
+ApagarTarefaPartilha $Eu; ApagarTarefaPartilha $Eu
+schtasks.exe /query /tn $TarefaPartilha 2>$null | Out-Null
+Confirma ($LASTEXITCODE -ne 0) 'partilha: tarefa apagada'
 Write-Host 'Tudo certo.' -ForegroundColor Green

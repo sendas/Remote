@@ -6,8 +6,9 @@
 Situação atual (desde 27/12/2026): o servidor está no **SERVIDOR-PN** (`C:\ClassroomServer`) e a consola em
 **https://10.136.126.250:8443/**. O **ESEQ-SERVER** já não tem a consola: só reencaminha os PCs para o
 SERVIDOR-PN e **tem de ficar ligado** (o `ebvg-server01` também passa por ele). A GPO **Sala de Aula - Agente**
-continua a usar `\\ESEQ-SERVER\SalaDeAula$` até se correr `C:\mudar-servidor.ps1 -Gpo` no SERVIDOR-PN;
-depois disso a partilha é `\\SERVIDOR-PN\SalaDeAula$`. Para desfazer a mudança: o mesmo programa com `-Voltar`. Para instalar do zero, vê o `README.md`.
+usa `\\ESEQ-SERVER\SalaDeAula$`, porque a Vasco da Gama não chega ao SERVIDOR-PN. A tarefa **SalaVivaPartilha**
+(criada com `C:\mudar-servidor.ps1 -Partilha`) copia para lá, de hora a hora, os ficheiros do SERVIDOR-PN. Só quando
+todas as escolas chegarem ao SERVIDOR-PN se corre `-Gpo`, que passa a instalação para `\\SERVIDOR-PN\SalaDeAula$`. Para desfazer a mudança: o mesmo programa com `-Voltar`. Para instalar do zero, vê o `README.md`.
 
 Folha para o técnico que instala nos PCs: ver a secção 3 (é o mesmo conteúdo, resumido).
 

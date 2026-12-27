@@ -5,7 +5,8 @@
 
     .\mudar-servidor.ps1            # só verifica, não altera nada
     .\mudar-servidor.ps1 -Mudar     # faz a mudança (se algo falhar, volta sozinho ao servidor antigo)
-    .\mudar-servidor.ps1 -Gpo       # depois de testar: a instalação automática passa a vir deste servidor
+    .\mudar-servidor.ps1 -Partilha  # a instalação automática continua no servidor antigo, com os ficheiros deste (cópia de hora a hora)
+    .\mudar-servidor.ps1 -Gpo       # só quando todas as escolas chegarem a este servidor: a instalação automática passa a vir daqui
     .\mudar-servidor.ps1 -Voltar    # desfaz tudo e volta ao servidor antigo
     .\mudar-servidor.ps1 -Diagnostico   # descobre porque é que o reencaminhador não arranca no servidor antigo
 
@@ -15,6 +16,7 @@
 param(
     [switch]$Mudar,
     [switch]$Gpo,
+    [switch]$Partilha,
     [switch]$Voltar,
     [switch]$Diagnostico,
     [string]$Antigo = 'ESEQ-SERVER',
@@ -242,11 +244,44 @@ function Verificar { # devolve a porta a usar; termina se houver um impedimento
     return $p
 }
 
+# Tarefa no servidor da partilha antiga que, de hora a hora, copia de $origem (agente, instalar.json com salas e endereços).
+# Não copia os relatórios nem o instalar.cmd, que tem o nome do servidor onde os PCs escrevem o relatório.
+$TarefaPartilha = 'SalaVivaPartilha'
+function CriarTarefaPartilha($pc, $origem, $destino) {
+    $ErrorActionPreference = 'Continue'
+    $cmd = "robocopy.exe $origem $destino /E /XD relatorios /XF instalar.cmd /R:2 /W:5 /NP /LOG:C:\SalaVivaRelay\partilha.log"
+    $o = & schtasks.exe /create /s $pc /tn $TarefaPartilha /ru SYSTEM /sc hourly /tr $cmd /f 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE) { throw "Não consegui criar a tarefa em ${pc}: $o" }
+    $o = & schtasks.exe /run /s $pc /tn $TarefaPartilha 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE) { throw "Não consegui correr a tarefa em ${pc}: $o" }
+}
+function ApagarTarefaPartilha($pc) {
+    $ErrorActionPreference = 'Continue'
+    & schtasks.exe /query /s $pc /tn $TarefaPartilha 2>&1 | Out-Null
+    if ($LASTEXITCODE) { return }
+    & schtasks.exe /delete /s $pc /tn $TarefaPartilha /f 2>&1 | Out-Null
+    if ($LASTEXITCODE) { throw "Não consegui apagar a tarefa $TarefaPartilha em $pc." }
+}
+function PastasIguais($a, $b, $segundos = 90) { # instalar.json e agente iguais nos dois lados
+    $fim = (Get-Date).AddSeconds($segundos)
+    do {
+        $dif = @(@(Get-Item "$a\instalar.json") + @(Get-ChildItem "$a\leve" -File) | Where-Object {
+            $f = $b + $_.FullName.Substring($a.Length)
+            try { -not (Test-Path $f) -or (Get-FileHash $_.FullName).Hash -ne (Get-FileHash $f).Hash } catch { $true }
+        })
+        if (-not $dif.Count) { return $true }
+        Start-Sleep 5
+    } while ((Get-Date) -lt $fim)
+    Aviso "Ficheiros diferentes: $(($dif | ForEach-Object { $_.Name }) -join ', ')"
+    return $false
+}
+
 function VoltarAtras {
     $mal = 0
     $passos = @(
         @("Parar a SalaViva em $Eu", { if ((Estado $Eu $Svc) -ne 'NAO_EXISTE') { Parar $Eu $Svc; ScExe config $Svc start= disabled | Out-Null } }),
         @("Parar o reencaminhador do $Antigo", { if ((Estado $Antigo $RelaySvc) -ne 'NAO_EXISTE') { Parar $Antigo $RelaySvc; ScExe "\\$Antigo" config $RelaySvc start= disabled | Out-Null } }),
+        @("Parar a cópia da pasta de instalação no $Antigo", { ApagarTarefaPartilha $Antigo }),
         # passagem da consola (netsh portproxy) criada depois da mudança: ocupava a porta da SalaViva antiga
         @("Retirar a passagem da consola do $Antigo", { Invoke-WmiMethod -ComputerName $Antigo -Class Win32_Process -Name Create -ArgumentList 'netsh.exe interface portproxy delete v4tov4 listenaddress=10.114.80.251 listenport=8443' | Out-Null; Start-Sleep 5 }),
         @("Ligar a SalaViva no $Antigo", { ScExe "\\$Antigo" config $Svc start= auto | Out-Null; Arrancar $Antigo $Svc }),
@@ -316,8 +351,30 @@ if ($Voltar) {
     if ((Read-Host 'Escreve VOLTAR para continuar') -cne 'VOLTAR') { return }
     VoltarAtras; return
 }
+if ($Partilha) {
+    if ($Eu -ieq $Antigo) { throw "Estás no $Eu. Corre isto no servidor NOVO." }
+    if (-not (Responde $Eu 10)) { throw "A SalaViva não está a correr em $Eu." }
+    $novos = @(([IO.File]::ReadAllText("$Deploy\instalar.json") | ConvertFrom-Json).ServerUrls)
+    if ($novos -notcontains "pipe://$Antigo/SalaDeAula") { throw "Falta o endereço do $Antigo em $Deploy\instalar.json. Nada foi alterado." }
+    Passo "Dar leitura da pasta de instalação aos servidores do domínio"
+    $dn = [string](([ADSI]'LDAP://RootDSE').defaultNamingContext)
+    $dom = (New-Object Security.Principal.SecurityIdentifier(([ADSI]"LDAP://$dn").objectSid[0], 0)).Value
+    & icacls.exe $Deploy /grant "*$dom-516:(OI)(CI)RX" | Out-Null
+    if ($LASTEXITCODE) { throw 'Não consegui mudar as permissões.' }
+    Passo "Guardar o instalar.json antigo do $Antigo"
+    $velho = "\\$Antigo\C$\Deploy\SalaDeAula"
+    if (-not (Test-Path "$velho\instalar.json.antes-pn")) { Copy-Item "$velho\instalar.json" "$velho\instalar.json.antes-pn" }
+    Passo "Copiar para o $Antigo, agora e de hora a hora"
+    CriarTarefaPartilha $Antigo "\\$Eu\SalaDeAula$" $Deploy
+    if (-not (PastasIguais $Deploy $velho)) { throw "A cópia não ficou completa. Os PCs continuam a funcionar; envia este texto." }
+    Certo "Pasta de instalação do $Antigo igual à deste servidor"
+    Write-Host '=== Feito ===' -ForegroundColor Green
+    Write-Host 'Os PCs das salas ativas atualizam-se quando ligarem ou em cerca de 90 minutos.'
+    return
+}
 if ($Gpo) {
     if (-not (Responde $Eu 10)) { throw "A SalaViva não está a correr em $Eu. Faz primeiro -Mudar." }
+    if (-not (RelayAcessivel)) { throw "A escola do $Relay ainda não chega a este servidor: com -Gpo, os PCs de lá deixavam de poder instalar. Usa -Partilha. Nada foi alterado." }
     Passo 'Instalação automática (GPO)'
     MudarGpo $Antigo $Eu
     Write-Host 'Os PCs passam a usar este servidor no próximo arranque ou em cerca de 90 minutos.' -ForegroundColor Green
@@ -380,4 +437,4 @@ Write-Host ''
 Write-Host '=== Mudança feita ===' -ForegroundColor Green
 Write-Host "Consola nova : https://${Ip}:$porta/"
 Write-Host 'Utilizadores e palavras-passe são os mesmos.'
-Write-Host 'Depois de testar com PCs: corre com -Gpo. Se algo correr mal: corre com -Voltar.'
+Write-Host 'Depois de testar com PCs: corre com -Partilha. Se algo correr mal: corre com -Voltar.'
