@@ -40,6 +40,11 @@ Reencaminhar $Eu $Eu
 Confirma ((ScExe "\\$Eu" qc $RelaySvc) -match "relay $Eu") 'reencaminhador muda de destino'
 Parar $Eu $RelaySvc
 
+$Relay = 'servidor-que-nao-existe'
+Confirma ((RelayAcessivel) -eq $false) 'reencaminhador inacessível é detetado'
+$lista = @($Eu) + @(if (RelayAcessivel) { $Relay })
+Confirma ($lista.Count -eq 1) 'e não é alterado'
+
 '{"ServerUrls":["pipe://ESEQ-SERVER/SalaDeAula"],"EnrollmentKey":"k","CertificatePin":"p","Salas":["EBVG/Sala TIC1"],"InstalarTodos":false}' | Set-Content "$T\i.json" -Encoding UTF8
 Enderecos "$T\i.json" 8444
 $j = Get-Content "$T\i.json" -Raw | ConvertFrom-Json

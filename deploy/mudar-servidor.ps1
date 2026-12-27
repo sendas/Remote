@@ -95,6 +95,12 @@ function Reencaminhar($pc, $destino) { # serviço SalaVivaRelay em $pc -> $desti
     ScExe "\\$pc" failure $RelaySvc reset= 86400 actions= restart/5000/restart/5000/restart/30000 | Out-Null
     Arrancar $pc $RelaySvc
 }
+# Se este servidor não chega ao do reencaminhador, este fica como está (a apontar para o antigo, que passa para aqui).
+$RelayDireto = $null
+function RelayAcessivel {
+    if ($null -eq $script:RelayDireto) { $script:RelayDireto = [bool](Test-Path "\\$Relay\C$\Windows" -ErrorAction SilentlyContinue) }
+    $script:RelayDireto
+}
 function PortaOcupada($p) { [bool](Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue) }
 
 function InstalarAqui($origem, $porta) { # copia dados do servidor antigo (já parado) e arranca o serviço aqui
@@ -173,10 +179,11 @@ function Verificar { # devolve a porta a usar; termina se houver um impedimento
     else { Erro "Este servidor não tem o endereço $Ip"; $falhas++ }
     if ((Get-PSDrive C).Free -lt 3GB) { Erro 'Menos de 3 GB livres no disco C:'; $falhas++ }
 
-    foreach ($pc in $Antigo, $Relay) {
-        if (Test-Path "\\$pc\C$\Windows") { Certo "Acesso de administrador a $pc" }
-        else { Erro "Sem acesso a \\$pc\C$ (entra com uma conta de administrador do domínio)"; $falhas++ }
-    }
+    if (Test-Path "\\$Antigo\C$\Windows") { Certo "Acesso de administrador a $Antigo" }
+    else { Erro "Sem acesso a \\$Antigo\C$ (entra com uma conta de administrador do domínio)"; $falhas++ }
+    $direto = RelayAcessivel
+    if ($direto) { Certo "Acesso de administrador a $Relay" }
+    else { Aviso "Sem acesso ao ${Relay}: não é alterado; continua a passar pelo $Antigo, que tem de ficar ligado" }
     $p = 8443
     $j = "\\$Antigo\C$\ClassroomServer\data\classroom-server.json"
     if (Test-Path $j) {
@@ -187,8 +194,8 @@ function Verificar { # devolve a porta a usar; termina se houver um impedimento
     } else { Erro "Não encontro a SalaViva no $Antigo"; $falhas++ }
     if (Test-Path "\\$Antigo\C$\Deploy\SalaDeAula\instalar.json") { Certo 'Pasta de instalação encontrada' }
     else { Erro "Não encontro C:\Deploy\SalaDeAula\instalar.json no $Antigo"; $falhas++ }
-    Write-Host "   Serviços: $Antigo $Svc=$(Estado $Antigo $Svc) | $Relay $RelaySvc=$(Estado $Relay $RelaySvc) | $Eu $Svc=$(Estado $Eu $Svc)"
-    if ((Estado $Relay $RelaySvc) -eq 'NAO_EXISTE') { Erro "O reencaminhador não existe no $Relay"; $falhas++ }
+    Write-Host "   Serviços: $Antigo $Svc=$(Estado $Antigo $Svc) | $Relay $RelaySvc=$(if ($direto) { Estado $Relay $RelaySvc } else { 'não alterado' }) | $Eu $Svc=$(Estado $Eu $Svc)"
+    if ($direto -and (Estado $Relay $RelaySvc) -eq 'NAO_EXISTE') { Erro "O reencaminhador não existe no $Relay"; $falhas++ }
 
     if ($Porta) { $p = $Porta }
     if ((Estado $Eu $Svc) -ne 'RUNNING' -and (PortaOcupada $p)) {
@@ -199,8 +206,8 @@ function Verificar { # devolve a porta a usar; termina se houver um impedimento
     }
     Certo "Porta da consola: $p"
 
-    # os dois reencaminhadores têm de chegar a este servidor pela 445
-    foreach ($pc in $Antigo, $Relay) {
+    # os reencaminhadores têm de chegar a este servidor pela 445
+    foreach ($pc in @($Antigo) + @(if ($direto) { $Relay })) {
         try {
             $ok = Invoke-Command -ComputerName $pc -ArgumentList $Ip -ErrorAction Stop -ScriptBlock {
                 param($h) $c = New-Object Net.Sockets.TcpClient
@@ -213,6 +220,7 @@ function Verificar { # devolve a porta a usar; termina se houver um impedimento
     $iis = Get-Service W3SVC -ErrorAction SilentlyContinue
     if ($iis -and $iis.Status -eq 'Running') { Aviso 'O IIS está LIGADO neste servidor (era por aí que vinham os ataques)' }
     else { Certo 'IIS desligado ou não instalado' }
+    if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { Aviso 'Falta reiniciar este servidor para concluir as atualizações' }
     $kb = @(Get-HotFix | Where-Object { $_.InstalledOn -ge [datetime]'2026-12-08' })
     if ($kb.Count) { Certo "Atualizações desde 8/12/2026: $(($kb | ForEach-Object { $_.HotFixID }) -join ', ')" }
     else { Aviso 'Nenhuma atualização do Windows instalada desde 8/12/2026' }
@@ -229,7 +237,7 @@ function VoltarAtras {
         @("Parar a SalaViva em $Eu", { if ((Estado $Eu $Svc) -ne 'NAO_EXISTE') { Parar $Eu $Svc; ScExe config $Svc start= disabled | Out-Null } }),
         @("Parar o reencaminhador do $Antigo", { if ((Estado $Antigo $RelaySvc) -ne 'NAO_EXISTE') { Parar $Antigo $RelaySvc; ScExe "\\$Antigo" config $RelaySvc start= disabled | Out-Null } }),
         @("Ligar a SalaViva no $Antigo", { ScExe "\\$Antigo" config $Svc start= auto | Out-Null; Arrancar $Antigo $Svc }),
-        @("$Relay volta a apontar para $Antigo", { Reencaminhar $Relay $Antigo }),
+        @("$Relay aponta para $Antigo", { if (RelayAcessivel) { Reencaminhar $Relay $Antigo } else { Aviso "Sem acesso ao ${Relay}: não alterado" } }),
         @("GPO volta a apontar para $Antigo", { MudarGpo $Eu $Antigo })
     )
     foreach ($x in $passos) { Passo $x[0]; try { & $x[1] } catch { Erro $_.Exception.Message; $mal++ } }
@@ -284,7 +292,7 @@ try {
     InstalarAqui $origem $porta
     if (-not (Responde $Eu)) { throw "A SalaViva não responde em $Eu." }
     Certo "SalaViva a responder em $Eu"
-    foreach ($pc in $Antigo, $Relay) {
+    foreach ($pc in @($Antigo) + @(if (RelayAcessivel) { $Relay })) {
         Passo "$pc passa a reencaminhar para $Eu"
         Reencaminhar $pc $Eu
         if (-not (Responde $pc)) { throw "O caminho por $pc não chega a $Eu (porta 445 fechada?)." }
