@@ -36,7 +36,10 @@ New-Item 'C:\SalaVivaRelay' -ItemType Directory -Force | Out-Null
 Copy-Item $exe $RelayExe
 Reencaminhar $Eu 'servidor-que-nao-existe'
 Confirma (-not (Responde $Eu 5)) 'reencaminhador sem destino não engana o teste'
+Reencaminhar $Eu $Eu 'SalaVivaTeste'
+Confirma ((ScExe "\\$Eu" qc $RelaySvc) -match "relay $Eu SalaVivaTeste") 'ensaio do reencaminhador'
 Reencaminhar $Eu $Eu
+Confirma ((ScExe "\\$Eu" qc $RelaySvc) -notmatch 'SalaVivaTeste') 'depois do ensaio fica com o nome certo'
 Confirma ((ScExe "\\$Eu" qc $RelaySvc) -match "relay $Eu") 'reencaminhador muda de destino'
 Parar $Eu $RelaySvc
 

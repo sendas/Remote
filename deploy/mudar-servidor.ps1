@@ -55,8 +55,16 @@ function Parar($pc, $s) {
 }
 function Arrancar($pc, $s) {
     $saida = ''
-    if ((Estado $pc $s) -ne 'RUNNING') { $saida = ScExe "\\$pc" start $s }
-    foreach ($i in 1..60) { if ((Estado $pc $s) -eq 'RUNNING') { return }; Start-Sleep 1 }
+    # o primeiro arranque num servidor lento pode passar do limite do Windows (30 s): tenta até 4 vezes
+    foreach ($vez in 1..4) {
+        if ((Estado $pc $s) -eq 'STOPPED') { $saida = ScExe "\\$pc" start $s }
+        foreach ($i in 1..40) {
+            $e = Estado $pc $s
+            if ($e -eq 'RUNNING') { Start-Sleep 2; if ((Estado $pc $s) -eq 'RUNNING') { return } }
+            if ($e -eq 'STOPPED' -and $i -gt 5) { break }
+            Start-Sleep 1
+        }
+    }
     throw "O serviço $s em $pc não arrancou (estado: $(Estado $pc $s)). Resposta do Windows: $($saida -replace '\s+', ' ')"
 }
 function Copiar($de, $para) {
@@ -86,15 +94,15 @@ function Responde($h, $segundos = 45) {
     } while ((Get-Date) -lt $fim)
     return $false
 }
-function Reencaminhar($pc, $destino) { # serviço SalaVivaRelay em $pc -> $destino
-    $bin = "$RelayExe relay $destino"
+function Reencaminhar($pc, $destino, $pipe = '') { # serviço SalaVivaRelay em $pc -> $destino ($pipe: só para ensaiar)
+    $bin = "$RelayExe relay $destino $pipe".Trim()
     if ((Estado $pc $RelaySvc) -eq 'NAO_EXISTE') {
         ScExe "\\$pc" create $RelaySvc binPath= $bin start= auto DisplayName= 'SalaViva - reencaminhador' | Out-Null
     } else {
         Parar $pc $RelaySvc
         ScExe "\\$pc" config $RelaySvc binPath= $bin start= auto | Out-Null
     }
-    if ((ScExe "\\$pc" qc $RelaySvc) -notmatch [regex]::Escape($bin)) { throw "Não consegui configurar o reencaminhador em $pc." }
+    if ((ScExe "\\$pc" qc $RelaySvc) -notmatch "(?m)$([regex]::Escape($bin))\s*$") { throw "Não consegui configurar o reencaminhador em $pc." }
     ScExe "\\$pc" failure $RelaySvc reset= 86400 actions= restart/5000/restart/5000/restart/30000 | Out-Null
     Arrancar $pc $RelaySvc
 }
@@ -337,6 +345,10 @@ try {
     Partilhar
     New-Item "\\$Antigo\C$\SalaVivaRelay" -ItemType Directory -Force | Out-Null
     Copy-Item "$origem\ClassroomServer.exe" "\\$Antigo\C$\SalaVivaRelay\ClassroomServer.exe" -Force
+    # ensaio com outro nome, ainda com a SalaViva antiga a funcionar: se falhar, ninguém fica sem ligação
+    Passo "A ensaiar o reencaminhador no $Antigo (a SalaViva continua a funcionar)"
+    Reencaminhar $Antigo $Eu 'SalaVivaTeste'
+    Certo "Reencaminhador arranca no $Antigo"
 
     $comecou = $true
     Passo "A parar a SalaViva no $Antigo"
@@ -355,7 +367,11 @@ try {
 }
 catch {
     Erro $_.Exception.Message
-    if ($comecou) { Write-Host "A voltar ao $Antigo..." -ForegroundColor Yellow; VoltarAtras } else { Write-Host "O $Antigo não foi alterado." }
+    if ($comecou) { Write-Host "A voltar ao $Antigo..." -ForegroundColor Yellow; VoltarAtras }
+    else {
+        try { Parar $Antigo $RelaySvc; ScExe "\\$Antigo" config $RelaySvc start= disabled | Out-Null } catch { }
+        Write-Host "A SalaViva continua no $Antigo, sem interrupção."
+    }
     return
 }
 Write-Host ''
