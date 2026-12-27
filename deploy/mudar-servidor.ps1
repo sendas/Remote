@@ -7,6 +7,7 @@
     .\mudar-servidor.ps1 -Mudar     # faz a mudança (se algo falhar, volta sozinho ao servidor antigo)
     .\mudar-servidor.ps1 -Gpo       # depois de testar: a instalação automática passa a vir deste servidor
     .\mudar-servidor.ps1 -Voltar    # desfaz tudo e volta ao servidor antigo
+    .\mudar-servidor.ps1 -Diagnostico   # descobre porque é que o reencaminhador não arranca no servidor antigo
 
   Mantêm-se utilizadores, palavras-passe, salas, chave e certificado. O servidor antigo fica só a
   reencaminhar, para os PCs já instalados continuarem a funcionar sem reinstalar. Nada é apagado lá.
@@ -15,6 +16,7 @@ param(
     [switch]$Mudar,
     [switch]$Gpo,
     [switch]$Voltar,
+    [switch]$Diagnostico,
     [string]$Antigo = 'ESEQ-SERVER',
     [string]$Relay = 'ebvg-server01',
     [string]$Ip = '10.136.126.250',
@@ -52,9 +54,10 @@ function Parar($pc, $s) {
     if ((Estado $pc $s) -ne 'STOPPED') { throw "O serviço $s em $pc não parou." }
 }
 function Arrancar($pc, $s) {
-    if ((Estado $pc $s) -ne 'RUNNING') { ScExe "\\$pc" start $s | Out-Null }
+    $saida = ''
+    if ((Estado $pc $s) -ne 'RUNNING') { $saida = ScExe "\\$pc" start $s }
     foreach ($i in 1..60) { if ((Estado $pc $s) -eq 'RUNNING') { return }; Start-Sleep 1 }
-    throw "O serviço $s em $pc não arrancou."
+    throw "O serviço $s em $pc não arrancou (estado: $(Estado $pc $s)). Resposta do Windows: $($saida -replace '\s+', ' ')"
 }
 function Copiar($de, $para) {
     $ErrorActionPreference = 'Continue'
@@ -245,7 +248,58 @@ function VoltarAtras {
     else { Write-Host "=== ATENÇÃO: houve erros a voltar. Copia este texto todo e envia-o. ===" -ForegroundColor Red }
 }
 
+# Experimenta o reencaminhador no servidor antigo com outro nome de pipe, sem parar a SalaViva.
+# Resultado curto, para caber numa fotografia.
+function Processo($pc, $comando, $segundos) { # corre em $pc e devolve o que escreveu
+    $f = 'SalaVivaRelay\teste.txt'
+    Remove-Item "\\$pc\C$\$f" -Force -ErrorAction SilentlyContinue
+    $r = Invoke-WmiMethod -ComputerName $pc -Class Win32_Process -Name Create -ArgumentList "cmd.exe /c $comando > C:\$f 2>&1"
+    if ($r.ReturnValue -ne 0) { return "não foi lançado (código $($r.ReturnValue))" }
+    Start-Sleep $segundos
+    $x = @(Get-WmiObject Win32_Process -ComputerName $pc -Filter "Name='ClassroomServer.exe'" | Where-Object { $_.CommandLine -match 'SalaVivaTeste' })
+    if ($x.Count) { $x | ForEach-Object { [void]$_.Terminate() }; Start-Sleep 2 }
+    $t = (@(Get-Content "\\$pc\C$\$f" -ErrorAction SilentlyContinue | Where-Object { $_.Trim() } | Select-Object -First 6) -join ' ') -replace '\s+', ' '
+    if ($t.Length -gt 400) { $t = $t.Substring(0, 400) }
+    if ($x.Count) { 'FUNCIONOU' } else { "TERMINOU SOZINHO: $t" }
+}
+function Diagnosticar {
+    $ErrorActionPreference = 'Continue'
+    $pc = $Antigo; $inicio = (Get-Date).AddSeconds(-5)
+    "SalaViva no ${pc}: $(Estado $pc $Svc)"
+    "Ficheiros: " + (@(Get-ChildItem "\\$pc\C$\ClassroomServer" | ForEach-Object { $_.Name }) -join ', ')
+    "Rede até ${Ip}: " + $(
+        Invoke-WmiMethod -ComputerName $pc -Class Win32_Process -Name Create -ArgumentList "cmd.exe /c net view \\$Ip > C:\SalaVivaRelay\rede.txt 2>&1" | Out-Null
+        Start-Sleep 12
+        (@(Get-Content "\\$pc\C$\SalaVivaRelay\rede.txt" -ErrorAction SilentlyContinue | Where-Object { $_.Trim() } | Select-Object -First 2) -join ' '))
+    "Teste 1 (pasta do reencaminhador): " + (Processo $pc "C:\SalaVivaRelay\ClassroomServer.exe relay $Eu SalaVivaTeste" 15)
+    "Teste 2 (pasta da SalaViva): " + (Processo $pc "C:\ClassroomServer\ClassroomServer.exe relay $Eu SalaVivaTeste" 15)
+    # teste 3: como serviço, que é como falhou
+    $antes = if ((ScExe "\\$pc" qc $RelaySvc) -match 'BINARY_PATH_NAME\s*:\s*(.+)') { $Matches[1].Trim() } else { '' }
+    if ($antes -and (Estado $pc $RelaySvc) -eq 'STOPPED') {
+        ScExe "\\$pc" config $RelaySvc binPath= "$RelayExe relay $Eu SalaVivaTeste" start= demand | Out-Null
+        try { Arrancar $pc $RelaySvc; Start-Sleep 5; "Teste 3 (como serviço): $(Estado $pc $RelaySvc)" }
+        catch { "Teste 3 (como serviço): $($_.Exception.Message)" }
+        try { Parar $pc $RelaySvc } catch { $_.Exception.Message }
+        ScExe "\\$pc" config $RelaySvc binPath= $antes start= disabled | Out-Null
+    } else { "Teste 3: não feito (serviço $(Estado $pc $RelaySvc))" }
+    $t = [Management.ManagementDateTimeConverter]::ToDmtfDateTime($inicio)
+    Get-WmiObject Win32_NTLogEvent -ComputerName $pc -Filter "TimeGenerated>='$t' AND EventType<=2 AND (Logfile='System' OR Logfile='Application')" |
+        Where-Object { "$($_.Message) $($_.InsertionStrings)" -match 'SalaViva|ClassroomServer' } | Select-Object -First 4 | ForEach-Object {
+            $m = "$($_.Message) $($_.InsertionStrings)" -replace '\s+', ' '
+            "Registo [$($_.EventCode)]: " + $m.Substring(0, [math]::Min(500, $m.Length))
+        }
+    Remove-Item "\\$pc\C$\SalaVivaRelay\teste.txt", "\\$pc\C$\SalaVivaRelay\rede.txt" -Force -ErrorAction SilentlyContinue
+    "SalaViva no $pc no fim: $(Estado $pc $Svc)"
+}
+
 if ($SoFuncoes) { return }
+
+if ($Diagnostico) {
+    Write-Host 'A testar no servidor antigo, sem parar a SalaViva. Demora cerca de 2 minutos...' -ForegroundColor Cyan
+    Diagnosticar | ForEach-Object { Write-Host "* $_" }
+    Write-Host '=== FIM: tira uma fotografia a este texto ===' -ForegroundColor Green
+    return
+}
 
 if ($Voltar) {
     Write-Host "Volta a SalaViva para o $Antigo. O que foi mudado na consola depois da mudança (utilizadores, salas) não passa para lá." -ForegroundColor Yellow

@@ -40,6 +40,13 @@ Reencaminhar $Eu $Eu
 Confirma ((ScExe "\\$Eu" qc $RelaySvc) -match "relay $Eu") 'reencaminhador muda de destino'
 Parar $Eu $RelaySvc
 
+Start-Service $Svc
+$Antigo = $Eu
+$d = @(Diagnosticar); $d | ForEach-Object { "    $_" }
+Confirma (@($d -match 'FUNCIONOU').Count -eq 2 -and @($d -match 'Teste 3 .*RUNNING').Count -eq 1) 'diagnóstico: três testes'
+Confirma ((ScExe "\\$Eu" qc $RelaySvc) -notmatch 'SalaVivaTeste' -and (Estado $Eu $RelaySvc) -eq 'STOPPED') 'diagnóstico repõe o serviço'
+Confirma ((Estado $Eu $Svc) -eq 'RUNNING') 'diagnóstico não para a SalaViva'
+
 $Relay = 'servidor-que-nao-existe'
 Confirma ((RelayAcessivel) -eq $false) 'reencaminhador inacessível é detetado'
 $lista = @($Eu) + @(if (RelayAcessivel) { $Relay })
