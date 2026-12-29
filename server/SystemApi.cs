@@ -36,6 +36,8 @@ public static class SystemApi
                 lastOk = Updater.LastOk,
                 installTask = new { exists, running, lastRun },
                 agents = new { total = hub.AgentVersions().Total, outdated = hub.AgentVersions().Outdated },
+                routes = hub.Routes(),
+                backup = ConfigBackup.Status(),
                 report = LatestReport(),
                 pcReport = PcReport(cfg),
             });

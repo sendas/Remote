@@ -66,6 +66,7 @@ if (cfg.AgentPipe) builder.Services.AddHostedService<PipeListener>();
 builder.Services.AddSingleton(sp => new Updater(sp.GetRequiredService<ServerConfig>(), sp.GetRequiredService<ILogger<Updater>>(), sp));
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Updater>());
 builder.Services.AddHostedService<DeployShareKeeper>();
+builder.Services.AddHostedService<ConfigBackup>();
 
 var app = builder.Build();
 Hub.CleanupOldFiles();
@@ -94,30 +95,27 @@ app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = web });
 app.UseStaticFiles(new StaticFileOptions { FileProvider = web });
 
 // ------------------------------------------------------------------ login (com travão contra força bruta)
-var failures = new ConcurrentDictionary<string, (int Count, DateTimeOffset Until)>();
+var throttle = new LoginThrottle();
 
 app.MapPost("/api/login", async (HttpContext ctx, Hub hub, Audit audit) =>
 {
     var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "?";
-    if (failures.TryGetValue(ip, out var f) && f.Until > DateTimeOffset.UtcNow)
-        return Results.Json(new { error = "Demasiadas tentativas. Tenta daqui a pouco." }, statusCode: 429);
-
     LoginRequest? req;
     try { req = await ctx.Request.ReadFromJsonAsync<LoginRequest>(); } catch { req = null; }
     if (req == null || string.IsNullOrEmpty(req.Username) || string.IsNullOrEmpty(req.Password))
         return Results.BadRequest();
+    if (throttle.Wait(ip, req.Username) is > 0 and var wait)
+        return Results.Json(new { error = $"Demasiadas tentativas. Tenta daqui a {wait} segundos." }, statusCode: 429);
 
     var s = hub.Login(req.Username, req.Password);
     if (s == null)
     {
-        var count = (failures.TryGetValue(ip, out var prev) ? prev.Count : 0) + 1;
-        var lockout = count >= 5 ? TimeSpan.FromSeconds(Math.Min(300, 15 * Math.Pow(2, count - 5))) : TimeSpan.Zero;
-        failures[ip] = (count, DateTimeOffset.UtcNow + lockout);
+        throttle.Failed(ip, req.Username);
         audit.Write(req.Username, "login-falhado", ip);
         await Task.Delay(400);
         return Results.Json(new { error = "Utilizador ou palavra-passe errados." }, statusCode: 401);
     }
-    failures.TryRemove(ip, out _);
+    throttle.Succeeded(ip, req.Username);
     audit.Write(s.Username, "login", ip);
     return Results.Json(new { token = s.Token, username = s.Username });
 });

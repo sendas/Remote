@@ -162,6 +162,24 @@ public sealed partial class Hub
         return (all.Count, all.Count(a => a.Outdated));
     }
 
+    /// <summary>
+    /// Por onde chegam os PCs ligados: "HTTPS", "direto" (445) ou o nome do servidor que os reencaminha.
+    /// Um reencaminhador entra com a conta de computador dele (SERVIDOR$), que é diferente da do próprio PC.
+    /// </summary>
+    public object Routes() => SnapshotAgents().GroupBy(a => Route(a.RemoteIp, a.Hostname))
+        .Select(g => new { via = g.Key, count = g.Count() }).OrderByDescending(g => g.count).ToList();
+
+    public static string Route(string from, string hostname)
+    {
+        if (!from.StartsWith("smb", StringComparison.OrdinalIgnoreCase)) return "HTTPS";
+        var who = from[(from.LastIndexOfAny(new[] { ':', '\\' }) + 1)..];
+        if (!who.EndsWith('$')) return "direto";
+        who = who[..^1];
+        // nomes NetBIOS: no máximo 15 letras
+        var pc = hostname.Length > 15 ? hostname[..15] : hostname;
+        return who.Equals(pc, StringComparison.OrdinalIgnoreCase) ? "direto" : who.ToUpperInvariant();
+    }
+
     /// <summary>Bloqueios temporizados que acabaram: o agente já desbloqueou sozinho; atualiza a consola.</summary>
     private void ExpireTimedLocks()
     {

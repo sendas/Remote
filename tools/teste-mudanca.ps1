@@ -73,7 +73,15 @@ Confirma (-not (PastasIguais $a $b 1)) 'partilha: deteta diferenças'
 CriarTarefaPartilha $Eu "\\$Eu\SvTeste$" $b
 Confirma (PastasIguais $a $b 60) 'partilha: a tarefa copia'
 Confirma ((Get-Content "$b\instalar.cmd") -eq 'velho' -and -not (Test-Path "$b\relatorios")) 'partilha: instalar.cmd e relatórios ficam de fora'
+New-Item "$b\relatorios" -ItemType Directory -Force | Out-Null
+'velho' | Set-Content "$a\relatorios\pc2.log"; 'mais novo' | Set-Content "$b\relatorios\pc2.log"
+(Get-Item "$a\relatorios\pc2.log").LastWriteTime = (Get-Date).AddDays(-2)
+Confirma (-not (RelatoriosPassaram "$a\relatorios" "$b\relatorios" 1)) 'relatórios: deteta que faltam'
+CriarTarefaRelatorios $Eu "$a\relatorios" "$b\relatorios"
+Confirma (RelatoriosPassaram "$a\relatorios" "$b\relatorios" 60) 'relatórios: a tarefa copia'
+Confirma ((Get-Content "$b\relatorios\pc2.log") -eq 'mais novo') 'relatórios: não substitui um mais recente'
 ApagarTarefaPartilha $Eu; ApagarTarefaPartilha $Eu
+Confirma (-not (Get-ScheduledTask -TaskName $TarefaRelatorios -ErrorAction SilentlyContinue)) 'relatórios: tarefa apagada'
 Confirma (-not (Get-ScheduledTask -TaskName $TarefaPartilha -ErrorAction SilentlyContinue)) 'partilha: tarefa apagada'
 Write-Host 'Tudo certo.' -ForegroundColor Green
 exit 0   # senão fica o código do último schtasks

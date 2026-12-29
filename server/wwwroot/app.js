@@ -1031,7 +1031,9 @@
       <dt>Atualização automática</dt><dd>${s.autoUpdate ? `ligada · reinicia só entre ${esc(s.window.replace("-", " e "))} e sem consolas abertas` : "desligada"}</dd>
       <dt>Última verificação</dt><dd>${dt(s.lastCheck)}</dd>
       <dt>Resultado</dt><dd class="${s.lastCheck ? (s.lastOk ? "ok" : "bad") : ""}">${esc(s.lastResult)}</dd>
-      <dt>Agentes ligados</dt><dd>${s.agents.total} PCs · ${s.agents.outdated ? `<span class="bad">${s.agents.outdated} a atualizar</span>` : `<span class="ok">todos na versão atual</span>`}</dd></dl>
+      <dt>Agentes ligados</dt><dd>${s.agents.total} PCs · ${s.agents.outdated ? `<span class="bad">${s.agents.outdated} a atualizar</span>` : `<span class="ok">todos na versão atual</span>`}</dd>
+      <dt>Por onde chegam</dt><dd>${(s.routes || []).map((r) => `${r.via === "HTTPS" ? "HTTPS" : r.via === "direto" ? "Direto" : "Pelo " + esc(r.via)}: ${r.count}`).join(" · ") || "—"}</dd>
+      <dt>Cópia de segurança</dt><dd class="${s.backup.error || !s.backup.last ? "bad" : "ok"}">${s.backup.error ? "Falhou: " + esc(s.backup.error) : s.backup.last ? `${dt(s.backup.last)} · ${s.backup.count} ${s.backup.count === 1 ? "guardada" : "guardadas"}` : "Ainda não foi feita"} <span class="muted small">${esc(s.backup.dir)}</span></dd></dl>
       <div class="settings-row">
         <label class="check"><input type="checkbox" id="setAuto" ${s.autoUpdate ? "checked" : ""}> Atualizar automaticamente</label>
         <label class="inline">entre <input id="setWin" value="${esc(s.window)}" size="11" placeholder="20:00-07:00"></label>

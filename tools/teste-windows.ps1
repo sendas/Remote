@@ -41,6 +41,16 @@ New-Service ClassroomServer -BinaryPathName "`"$srv\ClassroomServer.exe`"" | Out
 Start-Service ClassroomServer
 EsperaServidor
 
+Passo 'Cópia de segurança'
+$copias = "$env:ProgramData\SalaViva\copias"
+foreach ($i in 1..40) { if (Get-ChildItem $copias -Filter *.zip -EA SilentlyContinue) { break }; Start-Sleep 1 }
+$zip = Get-ChildItem $copias -Filter *.zip | Select-Object -First 1
+if (-not $zip) { Registos; throw 'Não fez a cópia de segurança.' }
+Expand-Archive $zip.FullName "$T\copia"
+foreach ($f in 'classroom-server.json', 'server.pfx') { if ((Hash "$T\copia\$f") -ne (Hash "$srv\data\$f")) { throw "Cópia de segurança errada: $f" } }
+$quem = (Get-Acl $zip.FullName).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique
+if (($quem -join ',') -ne 'S-1-5-18,S-1-5-32-544') { throw "A cópia de segurança pode ser aberta por: $quem" }
+
 Passo 'Reencaminhador'
 Copy-Item "$srv\ClassroomServer.exe" "$T\Reencaminhador.exe"
 Start-Process "$T\Reencaminhador.exe" 'relay localhost SalaDeAulaR' -RedirectStandardOutput "$T\relay.txt" -WindowStyle Hidden

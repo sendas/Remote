@@ -7,7 +7,8 @@ Situação atual (desde 27/12/2026): o servidor está no **SERVIDOR-PN** (`C:\Cl
 **https://10.136.126.250:8443/**. O **ESEQ-SERVER** já não tem a consola: só reencaminha os PCs para o
 SERVIDOR-PN e **tem de ficar ligado** (o `ebvg-server01` também passa por ele). A GPO **Sala de Aula - Agente**
 usa `\\ESEQ-SERVER\SalaDeAula$`, porque a Vasco da Gama não chega ao SERVIDOR-PN. A tarefa **SalaVivaPartilha**
-(criada com `C:\mudar-servidor.ps1 -Partilha`) copia para lá, de hora a hora, os ficheiros do SERVIDOR-PN. Só quando
+(criada com `C:\mudar-servidor.ps1 -Partilha`) copia para lá, de hora a hora, os ficheiros do SERVIDOR-PN, e a tarefa **SalaVivaRelatorios** traz de lá o que os
+PCs disseram, para aparecer na consola. Só quando
 todas as escolas chegarem ao SERVIDOR-PN se corre `-Gpo`, que passa a instalação para `\\SERVIDOR-PN\SalaDeAula$`. Para desfazer a mudança: o mesmo programa com `-Voltar`. Para instalar do zero, vê o `README.md`.
 
 Folha para o técnico que instala nos PCs: ver a secção 3 (é o mesmo conteúdo, resumido).
@@ -42,6 +43,11 @@ atualização do agente pela própria ligação, desde que já tenham a versão 
 
 > O **reencaminhador** (secção 7) não se atualiza sozinho: depois de uma atualização que o altere,
 > repete o `Copy-Item` da secção 7.
+
+**Cópia de segurança.** Todos os dias o servidor guarda utilizadores, salas, chave e certificado em
+`C:\ProgramData\SalaViva\copias` (30 dias; vê-se em ⚙️ **Sistema e instalação**). Só os administradores a abrem,
+porque contém a chave. Está no mesmo disco: pede que essa pasta entre na cópia de segurança do servidor. Para repor:
+`Stop-Service ClassroomServer`, extrair o ZIP do dia para `C:\ClassroomServer\data`, `Start-Service ClassroomServer`.
 
 ## 2. Primeira configuração na consola
 

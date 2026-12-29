@@ -255,12 +255,33 @@ function CriarTarefaPartilha($pc, $origem, $destino) {
     $o = & schtasks.exe /run /s $pc /tn $TarefaPartilha 2>&1 | ForEach-Object { "$_" }
     if ($LASTEXITCODE) { throw "Não consegui correr a tarefa em ${pc}: $o" }
 }
+# E o contrário: os relatórios que os PCs escrevem no servidor antigo passam para a partilha do novo (só os mais recentes).
+$TarefaRelatorios = 'SalaVivaRelatorios'
+function CriarTarefaRelatorios($pc, $origem, $destino) {
+    $ErrorActionPreference = 'Continue'
+    $cmd = "robocopy.exe $origem $destino *.log /XO /R:2 /W:5 /NP /LOG:C:\SalaVivaRelay\relatorios.log"
+    $o = & schtasks.exe /create /s $pc /tn $TarefaRelatorios /ru SYSTEM /sc hourly /tr $cmd /f 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE) { throw "Não consegui criar a tarefa em ${pc}: $o" }
+    $o = & schtasks.exe /run /s $pc /tn $TarefaRelatorios 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE) { throw "Não consegui correr a tarefa em ${pc}: $o" }
+}
+function RelatoriosPassaram($a, $b, $segundos = 90) { # todos os relatórios de $a já existem em $b
+    $fim = (Get-Date).AddSeconds($segundos)
+    do {
+        $falta = @(Get-ChildItem $a -Filter *.log | Where-Object { -not (Test-Path (Join-Path $b $_.Name)) })
+        if (-not $falta.Count) { return $true }
+        Start-Sleep 2
+    } while ((Get-Date) -lt $fim)
+    return $false
+}
 function ApagarTarefaPartilha($pc) {
     $ErrorActionPreference = 'Continue'
-    & schtasks.exe /query /s $pc /tn $TarefaPartilha 2>&1 | Out-Null
-    if ($LASTEXITCODE) { return }
-    & schtasks.exe /delete /s $pc /tn $TarefaPartilha /f 2>&1 | Out-Null
-    if ($LASTEXITCODE) { throw "Não consegui apagar a tarefa $TarefaPartilha em $pc." }
+    foreach ($t in $TarefaPartilha, $TarefaRelatorios) {
+        & schtasks.exe /query /s $pc /tn $t 2>&1 | Out-Null
+        if ($LASTEXITCODE) { continue }
+        & schtasks.exe /delete /s $pc /tn $t /f 2>&1 | Out-Null
+        if ($LASTEXITCODE) { throw "Não consegui apagar a tarefa $t em $pc." }
+    }
 }
 function PastasIguais($a, $b, $segundos = 90) { # instalar.json e agente iguais nos dois lados
     $fim = (Get-Date).AddSeconds($segundos)
@@ -368,6 +389,17 @@ if ($Partilha) {
     CriarTarefaPartilha $Antigo "\\$Eu\SalaDeAula$" $Deploy
     if (-not (PastasIguais $Deploy $velho)) { throw "A cópia não ficou completa. Os PCs continuam a funcionar; envia este texto." }
     Certo "Pasta de instalação do $Antigo igual à deste servidor"
+    Passo "Trazer para aqui os relatórios que os PCs escrevem no $Antigo"
+    $rel = "$Deploy\relatorios"
+    if ((Test-Path $rel) -and (Get-SmbShare 'SalaVivaRelatorios$' -ErrorAction SilentlyContinue)) {
+        & icacls.exe $rel /grant "*$dom-516:(OI)(CI)M" | Out-Null
+        if ($LASTEXITCODE) { throw 'Não consegui mudar as permissões dos relatórios.' }
+        $dcs = (New-Object Security.Principal.SecurityIdentifier "$dom-516").Translate([Security.Principal.NTAccount]).Value
+        Grant-SmbShareAccess 'SalaVivaRelatorios$' -AccountName $dcs -AccessRight Change -Force | Out-Null
+        CriarTarefaRelatorios $Antigo "$Deploy\relatorios" "\\$Eu\SalaVivaRelatorios$"
+        if (RelatoriosPassaram "$velho\relatorios" $rel) { Certo 'Relatórios visíveis na consola' }
+        else { Write-Host 'Os relatórios ainda não chegaram todos. Não afeta a instalação; envia este texto.' -ForegroundColor Yellow }
+    } else { Write-Host 'Não há partilha de relatórios neste servidor. Não afeta a instalação.' -ForegroundColor Yellow }
     Write-Host '=== Feito ===' -ForegroundColor Green
     Write-Host 'Os PCs das salas ativas atualizam-se quando ligarem ou em cerca de 90 minutos.'
     return
